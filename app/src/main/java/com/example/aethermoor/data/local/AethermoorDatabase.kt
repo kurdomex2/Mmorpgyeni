@@ -35,6 +35,7 @@ data class CharacterSaveEntity(
     val activeTitleId: String?,
     val enhancePity: Int,
     val dailyDungeonRuns: Int,
+    val socialStateJson: String = "{}",
     val lastSavedMs: Long
 )
 
@@ -56,7 +57,7 @@ interface CharacterDao {
     suspend fun deleteById(id: String)
 }
 
-@Database(entities = [CharacterSaveEntity::class], version = 1, exportSchema = false)
+@Database(entities = [CharacterSaveEntity::class], version = 2, exportSchema = false)
 abstract class AethermoorDatabase : RoomDatabase() {
     abstract fun characterDao(): CharacterDao
 

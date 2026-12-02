@@ -3,6 +3,7 @@ package com.example.aethermoor.data
 import com.example.aethermoor.core.*
 import com.example.aethermoor.data.local.CharacterDao
 import com.example.aethermoor.data.local.CharacterSaveEntity
+import com.example.aethermoor.social.*
 import kotlinx.coroutines.flow.Flow
 import org.json.JSONArray
 import org.json.JSONObject
@@ -50,6 +51,7 @@ data class CharacterProfile(
     val activeTitleId: String? = null,
     val enhancePity: Int = 0,
     val dailyDungeonRuns: Int = 0,
+    val social: SocialEconomyProfile = SocialEconomyProfile(),
     val lastSavedMs: Long = System.currentTimeMillis()
 )
 
@@ -159,6 +161,7 @@ class CharacterRepository(private val dao: CharacterDao) {
             activeTitleId = e.activeTitleId,
             enhancePity = e.enhancePity,
             dailyDungeonRuns = e.dailyDungeonRuns,
+            social = deserializeSocial(e.socialStateJson),
             lastSavedMs = e.lastSavedMs
         )
     }
@@ -193,6 +196,7 @@ class CharacterRepository(private val dao: CharacterDao) {
         activeTitleId = activeTitleId,
         enhancePity = enhancePity,
         dailyDungeonRuns = dailyDungeonRuns,
+        socialStateJson = serializeSocial(social),
         lastSavedMs = System.currentTimeMillis()
     )
 
@@ -336,4 +340,94 @@ class CharacterRepository(private val dao: CharacterDao) {
         val arr = JSONArray(json)
         buildSet { for (i in 0 until arr.length()) add(arr.getString(i)) }
     }.getOrDefault(emptySet())
+
+    private fun serializeSocial(s: SocialEconomyProfile): String = JSONObject().apply {
+        put("guild", JSONObject().apply {
+            put("j", s.guild.joined)
+            put("n", s.guild.name)
+            put("lv", s.guild.level)
+            put("xp", s.guild.exp)
+            put("c", s.guild.contribution)
+            put("gp", s.guild.guildPoints)
+        })
+        put("arena", JSONObject().apply {
+            put("elo", s.arena.elo)
+            put("w", s.arena.wins)
+            put("l", s.arena.losses)
+            put("ap", s.arena.arenaPoints)
+        })
+        put("mail", JSONArray().apply {
+            s.mail.forEach { m ->
+                put(JSONObject().apply {
+                    put("id", m.id); put("fr", m.fromName)
+                    put("st", m.subjectTr); put("se", m.subjectEn)
+                    put("bt", m.bodyTr); put("be", m.bodyEn)
+                    put("g", m.attachedGold); put("d", m.attachedDiamonds)
+                    put("it", m.attachedItemId ?: ""); put("cl", m.claimed)
+                })
+            }
+        })
+        put("ah", JSONArray().apply {
+            s.auctionListings.forEach { a ->
+                put(JSONObject().apply {
+                    put("id", a.id); put("sn", a.sellerName)
+                    put("pl", a.isPlayerListing); put("pr", a.priceGold)
+                    put("dur", a.durationHours); put("item", itemToJson(a.item))
+                })
+            }
+        })
+    }.toString()
+
+    private fun deserializeSocial(json: String): SocialEconomyProfile = runCatching {
+        if (json.isBlank() || json == "{}") return SocialEconomyProfile()
+        val o = JSONObject(json)
+        val go = o.optJSONObject("guild")
+        val guild = if (go != null) GuildState(
+            joined = go.optBoolean("j", false),
+            name = go.optString("n", ""),
+            level = go.optInt("lv", 1),
+            exp = go.optInt("xp", 0),
+            contribution = go.optInt("c", 0),
+            guildPoints = go.optInt("gp", 0)
+        ) else GuildState()
+
+        val ao = o.optJSONObject("arena")
+        val arena = if (ao != null) ArenaState(
+            elo = ao.optInt("elo", 1000),
+            wins = ao.optInt("w", 0),
+            losses = ao.optInt("l", 0),
+            arenaPoints = ao.optInt("ap", 150)
+        ) else ArenaState()
+
+        val mArr = o.optJSONArray("mail")
+        val mail = if (mArr != null) buildList {
+            for (i in 0 until mArr.length()) {
+                val mo = mArr.getJSONObject(i)
+                add(MailMessage(
+                    id = mo.getString("id"), fromName = mo.getString("fr"),
+                    subjectTr = mo.getString("st"), subjectEn = mo.getString("se"),
+                    bodyTr = mo.getString("bt"), bodyEn = mo.getString("be"),
+                    attachedGold = mo.optLong("g", 0L), attachedDiamonds = mo.optInt("d", 0),
+                    attachedItemId = mo.optString("it", "").ifEmpty { null },
+                    claimed = mo.optBoolean("cl", false)
+                ))
+            }
+        } else defaultStarterMail()
+
+        val ahArr = o.optJSONArray("ah")
+        val ah = if (ahArr != null) buildList {
+            for (i in 0 until ahArr.length()) {
+                val ho = ahArr.getJSONObject(i)
+                add(AuctionListing(
+                    id = ho.getString("id"), sellerName = ho.getString("sn"),
+                    isPlayerListing = ho.optBoolean("pl", false),
+                    item = jsonToItem(ho.getJSONObject("item")),
+                    priceGold = ho.optLong("pr", 100L),
+                    durationHours = ho.optInt("dur", 24)
+                ))
+            }
+        } else defaultMarketListings()
+
+        SocialEconomyProfile(guild = guild, arena = arena, mail = mail, auctionListings = ah)
+    }.getOrDefault(SocialEconomyProfile())
 }

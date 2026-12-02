@@ -181,6 +181,68 @@
       "portals": [
         { "id": "p_exit_dungeon", "target_zone": "crystal_lakes", "label_tr": "Zindandan Çık", "label_en": "Leave Dungeon", "x": 70, "y": 118 }
       ]
+    },
+    {
+      "id": "crimson_canyon",
+      "name_tr": "Kızıl Kanyon (Dünya Boss'u)",
+      "name_en": "Crimson Canyon (World Boss)",
+      "level_range": "20-30",
+      "faction": "NEUTRAL",
+      "is_dungeon": false,
+      "flight_allowed": true,
+      "width": 160,
+      "height": 160,
+      "spawn_x": 80,
+      "spawn_y": 106,
+      "altar_x": 80,
+      "altar_y": 98,
+      "ground_primary": "#7A3E2A",
+      "ground_secondary": "#944E36",
+      "water_color": "#D84315",
+      "ambient_tint": "#FFAB91",
+      "npcs": [
+        { "id": "npc_canyon_scout", "name_tr": "Kanyon Gözcüsü Riven", "name_en": "Canyon Scout Riven", "role": "QUEST", "x": 76, "y": 102, "dialog_tr": "Kuzey kraterinde Dünya Boss'u Ignisrex uyanıyor! Kırmızı alev dalgalarından kaçınmayı unutma.", "dialog_en": "World Boss Ignisrex awakens in the northern crater! Dodge its red flame telegraphs!" }
+      ],
+      "spawns": [
+        { "mob_id": "mob_canyon_golem", "x": 56, "y": 82, "count": 3, "radius": 12 },
+        { "mob_id": "mob_canyon_golem", "x": 104, "y": 82, "count": 3, "radius": 12 },
+        { "mob_id": "wb_ignisrex", "x": 80, "y": 54, "count": 1, "radius": 2 }
+      ],
+      "nodes": [
+        { "id": "node_canyon_ore_1", "kind": "ORE", "x": 62, "y": 94, "item_id": "mat_crystal_shard" },
+        { "id": "node_canyon_ore_2", "kind": "ORE", "x": 98, "y": 94, "item_id": "mat_iron_ore" },
+        { "id": "node_canyon_chest_sky", "kind": "SKY_CHEST", "x": 80, "y": 72, "item_id": "gem_atk_t1" }
+      ],
+      "portals": [
+        { "id": "p_canyon_to_lakes", "target_zone": "crystal_lakes", "label_tr": "Kristal Göller", "label_en": "Crystal Lakes", "x": 80, "y": 120 }
+      ]
+    },
+    {
+      "id": "colosseum_arena",
+      "name_tr": "Colosseum 1v1 Arenası",
+      "name_en": "Colosseum 1v1 Arena",
+      "level_range": "PvP",
+      "faction": "NEUTRAL",
+      "is_dungeon": true,
+      "flight_allowed": false,
+      "width": 100,
+      "height": 100,
+      "spawn_x": 50,
+      "spawn_y": 64,
+      "altar_x": 50,
+      "altar_y": 64,
+      "ground_primary": "#9E8458",
+      "ground_secondary": "#B59A6B",
+      "water_color": "#455A64",
+      "ambient_tint": "#FFE082",
+      "npcs": [],
+      "spawns": [
+        { "mob_id": "arena_rival_champion", "x": 50, "y": 38, "count": 1, "radius": 1 }
+      ],
+      "nodes": [],
+      "portals": [
+        { "id": "p_exit_arena", "target_zone": "solhaven", "label_tr": "Arenadan Çık", "label_en": "Leave Arena", "x": 50, "y": 78 }
+      ]
     }
   ]
 }

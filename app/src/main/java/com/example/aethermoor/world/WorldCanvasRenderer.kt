@@ -3,7 +3,9 @@ package com.example.aethermoor.world
 import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -23,6 +25,7 @@ import com.example.aethermoor.engine.WorldRenderSnapshot
 import com.example.aethermoor.entity.*
 import com.example.aethermoor.quests.NpcQuestMarker
 import com.example.aethermoor.quests.QuestEngine
+import com.example.aethermoor.social.CameraState
 import kotlin.math.*
 
 @Composable
@@ -33,6 +36,8 @@ fun WorldCanvasRenderer(
     language: Language,
     highLod: Boolean,
     onTapWorld: (Float, Float) -> Unit,
+    cameraState: CameraState = CameraState(),
+    onPinchZoom: (Float) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val labelPaint = remember {
@@ -55,23 +60,53 @@ fun WorldCanvasRenderer(
     Canvas(
         modifier = modifier
             .fillMaxSize()
-            .pointerInput(snapshot.playerX, snapshot.playerY, snapshot.mountFlight.altitudeMeters) {
-                detectTapGestures { offset ->
-                    val ppm = computePixelsPerMeter(size.width.toFloat(), snapshot.mountFlight.altitudeMeters)
-                    val wx = snapshot.playerX + (offset.x - size.width / 2f) / ppm
-                    val wy = snapshot.playerY + (offset.y - size.height / 2f) / (ppm * 0.78f)
-                    onTapWorld(wx, wy)
+            .pointerInput(snapshot.playerX, snapshot.playerY, snapshot.mountFlight.altitudeMeters, cameraState.clampedZoom, cameraState.preset) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    var isPinch = false
+                    var movedFar = false
+                    val downPos = down.position
+                    do {
+                        val event = awaitPointerEvent()
+                        val pressedCount = event.changes.count { it.pressed }
+                        if (pressedCount >= 2) {
+                            val zoomChange = event.calculateZoom()
+                            if (abs(zoomChange - 1f) > 0.008f) {
+                                isPinch = true
+                                onPinchZoom(zoomChange)
+                                event.changes.forEach { it.consume() }
+                            }
+                        } else if (pressedCount == 1) {
+                            val curPos = event.changes.first().position
+                            if ((curPos - downPos).getDistance() > 28f) {
+                                movedFar = true
+                            }
+                        }
+                    } while (event.changes.any { it.pressed })
+
+                    if (!isPinch && !movedFar) {
+                        val ppm = computePixelsPerMeter(size.width.toFloat(), snapshot.mountFlight.altitudeMeters, cameraState.clampedZoom)
+                        val yScale = cameraState.preset.yScale
+                        val wx = snapshot.playerX + (downPos.x - size.width * 0.5f) / ppm
+                        val wy = snapshot.playerY + (downPos.y - size.height * 0.52f) / (ppm * yScale)
+                        onTapWorld(wx, wy)
+                    }
                 }
             }
     ) {
         val zone = snapshot.zone ?: return@Canvas
-        val ppm = computePixelsPerMeter(size.width, snapshot.mountFlight.altitudeMeters)
-        val yScale = 0.78f // 2.5D elevated camera foreshortening
-        val cx = size.width * 0.5f
-        val cy = size.height * 0.52f
+        val zoomFactor = cameraState.clampedZoom
+        val ppm = computePixelsPerMeter(size.width, snapshot.mountFlight.altitudeMeters, zoomFactor)
+        val yScale = cameraState.preset.yScale
+        val shakeMag = snapshot.screenShake * 11f
+        val shakeX = if (shakeMag > 0.2f) sin(snapshot.frameTick * 1.9f) * shakeMag else 0f
+        val shakeY = if (shakeMag > 0.2f) cos(snapshot.frameTick * 2.3f) * shakeMag else 0f
+        val cx = size.width * 0.5f + shakeX
+        val cy = size.height * 0.52f + shakeY
         val camX = snapshot.playerX
         val camY = snapshot.playerY
         val timeSec = snapshot.frameTick * 0.018f
+        val actorZoomScale = (0.72f + zoomFactor * 0.28f).coerceIn(0.84f, 1.32f)
 
         fun toScreen(wx: Float, wy: Float): Offset =
             Offset(cx + (wx - camX) * ppm, cy + (wy - camY) * ppm * yScale)
@@ -88,6 +123,25 @@ fun WorldCanvasRenderer(
                 )
             )
         )
+
+        // Special Biome Ground Features (Colosseum Ring & Crimson Canyon Lava Fissures)
+        if (zone.id == "colosseum_arena") {
+            val center = toScreen(zone.width * 0.5f, zone.height * 0.5f)
+            val rx = 18f * ppm
+            val ry = 18f * ppm * yScale
+            drawOval(Color(0xFF9E7B48).copy(alpha = 0.55f), Offset(center.x - rx, center.y - ry), Size(rx * 2f, ry * 2f))
+            drawOval(Color(0xFFD8B06A), Offset(center.x - rx, center.y - ry), Size(rx * 2f, ry * 2f), style = Stroke(8f))
+            drawOval(Color(0xFFFFD882).copy(alpha = 0.45f), Offset(center.x - rx * 0.55f, center.y - ry * 0.55f), Size(rx * 1.1f, ry * 1.1f), style = Stroke(3f))
+            drawLine(Color(0x44FFD882), Offset(center.x - rx, center.y), Offset(center.x + rx, center.y), 2.5f)
+            drawLine(Color(0x44FFD882), Offset(center.x, center.y - ry), Offset(center.x, center.y + ry), 2.5f)
+        } else if (zone.id == "crimson_canyon") {
+            val bossPit = toScreen(105f, 70f)
+            val rx = 16f * ppm
+            val ry = 16f * ppm * yScale
+            val glow = 0.28f + 0.14f * sin(timeSec * 3.5f)
+            drawOval(Color(0xFFFF4500).copy(alpha = glow), Offset(bossPit.x - rx, bossPit.y - ry), Size(rx * 2f, ry * 2f))
+            drawOval(Color(0xFFFF9800).copy(alpha = 0.65f), Offset(bossPit.x - rx * 0.7f, bossPit.y - ry * 0.7f), Size(rx * 1.4f, ry * 1.4f), style = Stroke(4f))
+        }
 
         // 2. Subtle Terrain Patches & Grass Grid (Chunk-aligned for sense of motion)
         val tileStep = 4f
@@ -411,11 +465,11 @@ fun WorldCanvasRenderer(
             })
         }
 
-        // Player Hero (+ Mount / Flight elevation!)
+        // Player Hero (+ Mount / Flight elevation + Attack Lunge + Emote Bubble!)
         actors.add(DrawableActor(snapshot.playerY) {
-            val groundP = toScreen(snapshot.playerX, snapshot.playerY)
+            val groundP = toScreen(snapshot.playerX + snapshot.lungeX, snapshot.playerY + snapshot.lungeY)
             val altPx = snapshot.mountFlight.altitudeMeters * 1.15f
-            val shadowScale = (1f - (snapshot.mountFlight.altitudeMeters / 220f)).coerceIn(0.35f, 1f)
+            val shadowScale = (1f - (snapshot.mountFlight.altitudeMeters / 220f)).coerceIn(0.35f, 1f) * actorZoomScale
             val bob = if (snapshot.isMoving && !snapshot.mountFlight.isFlying) abs(sin(snapshot.walkPhase)) * 5f else sin(timeSec * 3f) * 2f
             val heroP = Offset(groundP.x, groundP.y - altPx - bob)
 
@@ -442,8 +496,8 @@ fun WorldCanvasRenderer(
 
             // Shield Aura
             if (snapshot.playerEffects.any { it.type == StatusEffectType.SHIELD }) {
-                drawCircle(Color(0x443CE5E0), 34f, Offset(heroP.x, heroP.y - 26f))
-                drawCircle(Color(0xFF3CE5E0), 34f, Offset(heroP.x, heroP.y - 26f), style = Stroke(3f))
+                drawCircle(Color(0x443CE5E0), 34f * actorZoomScale, Offset(heroP.x, heroP.y - 26f * actorZoomScale))
+                drawCircle(Color(0xFF3CE5E0), 34f * actorZoomScale, Offset(heroP.x, heroP.y - 26f * actorZoomScale), style = Stroke(3f))
             }
 
             // Mount beneath hero
@@ -453,7 +507,7 @@ fun WorldCanvasRenderer(
                 drawMountSprite(heroP, mCol, mountDef?.canFly == true, snapshot.mountFlight.isFlying, snapshot.facingX, timeSec)
             }
 
-            // Hero chibi sprite
+            // Hero chibi sprite with multi-phase combo/skill weapon swing
             val riderOffset = if (snapshot.mountFlight.isMounted) Offset(heroP.x, heroP.y - 14f) else heroP
             drawHeroChibiSprite(
                 pos = riderOffset,
@@ -464,14 +518,42 @@ fun WorldCanvasRenderer(
                 skinToneIndex = profile.skinToneIndex,
                 facingX = snapshot.facingX,
                 attackSwing = snapshot.attackAnimTimer > 0f,
-                scale = 1.0f
+                scale = actorZoomScale,
+                attackProgress = snapshot.attackProgress,
+                comboStep = snapshot.comboStep,
+                attackColor = Color(snapshot.lastSkillColorHex)
             )
 
-            // Player Nameplate
+            // Player Nameplate (+ Guild Tag if joined)
+            val guildTag = if (profile.social.guild.joined && profile.social.guild.name.isNotBlank()) "<${profile.social.guild.name}> " else ""
             drawContext.canvas.nativeCanvas.apply {
-                labelPaint.textSize = 25f
+                labelPaint.textSize = 24f * actorZoomScale.coerceIn(0.9f, 1.15f)
                 labelPaint.color = if (profile.faction == Faction.SOLARI) android.graphics.Color.parseColor("#FFE082") else android.graphics.Color.parseColor("#D1C4E9")
-                drawText(profile.name, heroP.x, riderOffset.y - 60f, labelPaint)
+                drawText("$guildTag${profile.name}", heroP.x, riderOffset.y - 62f * actorZoomScale, labelPaint)
+            }
+
+            // Floating Hero Emote Speech Bubble
+            snapshot.activeEmote?.let { em ->
+                val bubbleY = riderOffset.y - 98f * actorZoomScale - sin(timeSec * 6f) * 3f
+                drawRoundRect(
+                    Color(0xEE141D32),
+                    Offset(heroP.x - 46f, bubbleY - 22f),
+                    Size(92f, 30f),
+                    CornerRadius(14f)
+                )
+                drawRoundRect(
+                    Color(0xFFFFD882),
+                    Offset(heroP.x - 46f, bubbleY - 22f),
+                    Size(92f, 30f),
+                    CornerRadius(14f),
+                    style = Stroke(2f)
+                )
+                drawContext.canvas.nativeCanvas.apply {
+                    labelPaint.textSize = 22f
+                    labelPaint.color = android.graphics.Color.WHITE
+                    val emTxt = "${em.icon} ${if (language == Language.TR) em.labelTr else em.labelEn}"
+                    drawText(emTxt, heroP.x, bubbleY, labelPaint)
+                }
             }
         })
 
@@ -524,6 +606,30 @@ fun WorldCanvasRenderer(
             }
         }
 
+        // 10b. Pooled Combat & Footstep Particles
+        snapshot.particles.forEach { pt ->
+            val p = toScreen(pt.x, pt.y)
+            val life = (1f - pt.elapsed / pt.duration).coerceIn(0f, 1f)
+            val col = Color(pt.colorHex).copy(alpha = life)
+            drawCircle(col, radius = pt.size * life * actorZoomScale, center = Offset(p.x, p.y - pt.z * 16f))
+        }
+
+        // 10c. Ambient Biome Fireflies / Floating Embers / Spores
+        if (highLod) {
+            val moteCol = when (zone.id) {
+                "crimson_canyon" -> Color(0xFFFF7043)
+                "lunareach", "crystal_lakes" -> Color(0xFF80F5FF)
+                "colosseum_arena" -> Color(0xFFFFD882)
+                else -> Color(0xFFFFF59D)
+            }
+            for (i in 0..11) {
+                val mx = ((i * 173f + timeSec * (14f + (i % 4) * 5f)) % size.width)
+                val my = ((i * 119f + sin(timeSec * 1.4f + i) * 35f + size.height) % size.height)
+                val ma = 0.25f + 0.35f * abs(sin(timeSec * 2.2f + i * 1.3f))
+                drawCircle(moteCol.copy(alpha = ma), radius = 2.6f + (i % 2), center = Offset(mx, my))
+            }
+        }
+
         // 11. Floating High-Altitude Clouds when Flying!
         if (snapshot.mountFlight.isFlying && snapshot.mountFlight.altitudeMeters > 15f) {
             val cloudAlpha = ((snapshot.mountFlight.altitudeMeters - 15f) / 100f).coerceIn(0f, 0.35f)
@@ -531,6 +637,20 @@ fun WorldCanvasRenderer(
                 val cxCloud = ((i * 290f + timeSec * 25f) % (size.width + 200f)) - 100f
                 val cyCloud = 90f + (i % 3) * 180f
                 drawOval(Color.White.copy(alpha = cloudAlpha), Offset(cxCloud, cyCloud), Size(180f, 60f))
+            }
+        }
+
+        // 11b. Subtle Atmospheric Day/Night Lighting Tint (Open-world zones)
+        if (!zone.isDungeon) {
+            val cyclePhase = (snapshot.dayTimeSec / 240f) // 0..1
+            val tint = when {
+                cyclePhase < 0.20f -> Color(0xFFFFB74D).copy(alpha = 0.08f) // Golden Dawn
+                cyclePhase < 0.55f -> Color.Transparent // Crisp Day
+                cyclePhase < 0.72f -> Color(0xFFFF7043).copy(alpha = 0.11f) // Warm Sunset
+                else -> Color(0xFF1A237E).copy(alpha = 0.20f) // Moonlit Night
+            }
+            if (tint != Color.Transparent) {
+                drawRect(tint)
             }
         }
 
@@ -547,10 +667,10 @@ fun WorldCanvasRenderer(
     }
 }
 
-private fun computePixelsPerMeter(canvasWidth: Float, altitudeMeters: Float): Float {
+private fun computePixelsPerMeter(canvasWidth: Float, altitudeMeters: Float, userZoom: Float = 1.0f): Float {
     val base = (canvasWidth / 34f).coerceIn(24f, 44f)
     val zoomOut = 1f - (altitudeMeters / 380f).coerceIn(0f, 0.30f)
-    return base * zoomOut
+    return base * zoomOut * userZoom.coerceIn(0.62f, 1.85f)
 }
 
 private fun DrawScope.drawMountSprite(
@@ -593,7 +713,10 @@ fun DrawScope.drawHeroChibiSprite(
     skinToneIndex: Int,
     facingX: Float,
     attackSwing: Boolean,
-    scale: Float = 1.0f
+    scale: Float = 1.0f,
+    attackProgress: Float = 0f,
+    comboStep: Int = 0,
+    attackColor: Color = Color(0xFFFFD882)
 ) {
     val s = scale * (if (race == Race.GORRIM) 1.12f else 1.0f)
     val dir = if (facingX >= 0f) 1f else -1f
@@ -613,80 +736,143 @@ fun DrawScope.drawHeroChibiSprite(
     }
     val capeCol = if (faction == Faction.SOLARI) Color(0xFFE5A124) else Color(0xFF7B61FF)
 
-    // Cape behind body
-    drawRoundRect(capeCol, Offset(pos.x - 13f * s, pos.y - 34f * s), Size(26f * s, 26f * s), CornerRadius(8f * s))
-    // Boots
-    drawRoundRect(Color(0xFF2D3448), Offset(pos.x - 9f * s, pos.y - 10f * s), Size(7f * s, 10f * s), CornerRadius(3f * s))
-    drawRoundRect(Color(0xFF2D3448), Offset(pos.x + 2f * s, pos.y - 10f * s), Size(7f * s, 10f * s), CornerRadius(3f * s))
-    // Armor torso
-    drawRoundRect(armorPrimary, Offset(pos.x - 11f * s, pos.y - 32f * s), Size(22f * s, 23f * s), CornerRadius(7f * s))
-    // Gold breastplate trim
-    drawRoundRect(Color(0xFFFFD882), Offset(pos.x - 11f * s, pos.y - 32f * s), Size(22f * s, 23f * s), CornerRadius(7f * s), style = Stroke(2f * s))
-    // Pauldrons
-    drawCircle(Color(0xFFDDE3F0), 6.5f * s, Offset(pos.x - 13f * s, pos.y - 28f * s))
-    drawCircle(Color(0xFFDDE3F0), 6.5f * s, Offset(pos.x + 13f * s, pos.y - 28f * s))
+    // Subtle body lean during combat swings
+    val leanDeg = if (attackSwing) dir * sin(attackProgress * PI.toFloat()) * 11f else 0f
 
-    // Chibi Head
-    val headCenter = Offset(pos.x, pos.y - 44f * s)
-    if (race == Race.FENN) {
-        // Fenn stylized fox/cat ears
-        val lEar = Path().apply {
-            moveTo(headCenter.x - 11f * s, headCenter.y - 8f * s)
-            lineTo(headCenter.x - 14f * s, headCenter.y - 22f * s)
-            lineTo(headCenter.x - 3f * s, headCenter.y - 12f * s)
-            close()
-        }
-        val rEar = Path().apply {
-            moveTo(headCenter.x + 11f * s, headCenter.y - 8f * s)
-            lineTo(headCenter.x + 14f * s, headCenter.y - 22f * s)
-            lineTo(headCenter.x + 3f * s, headCenter.y - 12f * s)
-            close()
-        }
-        drawPath(lEar, hairColor)
-        drawPath(rEar, hairColor)
-    }
-    drawCircle(skinColor, 13.5f * s, headCenter)
-    // Hair cap
-    drawArc(hairColor, 175f, 190f, true, Offset(headCenter.x - 14.5f * s, headCenter.y - 15.5f * s), Size(29f * s, 22f * s))
-    // Anime eyes
-    drawCircle(Color(0xFF1A1E2E), 2.6f * s, Offset(headCenter.x - 4.5f * s + dir * 1.5f * s, headCenter.y + 1f * s))
-    drawCircle(Color(0xFF1A1E2E), 2.6f * s, Offset(headCenter.x + 4.5f * s + dir * 1.5f * s, headCenter.y + 1f * s))
-    drawCircle(Color.White, 1.0f * s, Offset(headCenter.x - 5.2f * s + dir * 1.5f * s, headCenter.y))
-    drawCircle(Color.White, 1.0f * s, Offset(headCenter.x + 3.8f * s + dir * 1.5f * s, headCenter.y))
+    withTransform({ rotate(leanDeg, pivot = Offset(pos.x, pos.y - 14f * s)) }) {
+        // Cape behind body
+        drawRoundRect(capeCol, Offset(pos.x - 13f * s, pos.y - 34f * s), Size(26f * s, 26f * s), CornerRadius(8f * s))
+        // Boots
+        drawRoundRect(Color(0xFF2D3448), Offset(pos.x - 9f * s, pos.y - 10f * s), Size(7f * s, 10f * s), CornerRadius(3f * s))
+        drawRoundRect(Color(0xFF2D3448), Offset(pos.x + 2f * s, pos.y - 10f * s), Size(7f * s, 10f * s), CornerRadius(3f * s))
+        // Armor torso
+        drawRoundRect(armorPrimary, Offset(pos.x - 11f * s, pos.y - 32f * s), Size(22f * s, 23f * s), CornerRadius(7f * s))
+        // Gold breastplate trim
+        drawRoundRect(Color(0xFFFFD882), Offset(pos.x - 11f * s, pos.y - 32f * s), Size(22f * s, 23f * s), CornerRadius(7f * s), style = Stroke(2f * s))
+        // Pauldrons
+        drawCircle(Color(0xFFDDE3F0), 6.5f * s, Offset(pos.x - 13f * s, pos.y - 28f * s))
+        drawCircle(Color(0xFFDDE3F0), 6.5f * s, Offset(pos.x + 13f * s, pos.y - 28f * s))
 
-    // Class Signature Weapon
-    val swingAngle = if (attackSwing) dir * 48f else 0f
-    withTransform({ rotate(swingAngle, pivot = Offset(pos.x + dir * 13f * s, pos.y - 24f * s)) }) {
-        when (heroClass) {
-            HeroClass.VANGUARD -> {
-                // Big greatsword
-                drawLine(Color(0xFFE2E8F0), Offset(pos.x + dir * 13f * s, pos.y - 22f * s), Offset(pos.x + dir * 24f * s, pos.y - 52f * s), 6f * s, StrokeCap.Round)
-                drawLine(Color(0xFFFFD882), Offset(pos.x + dir * 9f * s, pos.y - 26f * s), Offset(pos.x + dir * 19f * s, pos.y - 22f * s), 4f * s)
+        // Chibi Head
+        val headCenter = Offset(pos.x, pos.y - 44f * s)
+        if (race == Race.FENN) {
+            val lEar = Path().apply {
+                moveTo(headCenter.x - 11f * s, headCenter.y - 8f * s)
+                lineTo(headCenter.x - 14f * s, headCenter.y - 22f * s)
+                lineTo(headCenter.x - 3f * s, headCenter.y - 12f * s)
+                close()
             }
-            HeroClass.WARDEN -> {
-                // Tower shield + sword
-                drawRoundRect(Color(0xFF1E4E8C), Offset(pos.x - dir * 22f * s, pos.y - 34f * s), Size(14f * s, 24f * s), CornerRadius(5f * s))
-                drawRoundRect(Color(0xFFFFD882), Offset(pos.x - dir * 22f * s, pos.y - 34f * s), Size(14f * s, 24f * s), CornerRadius(5f * s), style = Stroke(2f * s))
-                drawLine(Color(0xFFE2E8F0), Offset(pos.x + dir * 13f * s, pos.y - 22f * s), Offset(pos.x + dir * 22f * s, pos.y - 44f * s), 4.5f * s, StrokeCap.Round)
+            val rEar = Path().apply {
+                moveTo(headCenter.x + 11f * s, headCenter.y - 8f * s)
+                lineTo(headCenter.x + 14f * s, headCenter.y - 22f * s)
+                lineTo(headCenter.x + 3f * s, headCenter.y - 12f * s)
+                close()
             }
-            HeroClass.RANGER -> {
-                // Curved longbow
-                drawArc(Color(0xFFC68642), if (dir > 0) -70f else 110f, 140f, false, Offset(pos.x + dir * 4f * s, pos.y - 42f * s), Size(22f * s, 32f * s), style = Stroke(3.5f * s))
+            drawPath(lEar, hairColor)
+            drawPath(rEar, hairColor)
+        }
+        drawCircle(skinColor, 13.5f * s, headCenter)
+        drawArc(hairColor, 175f, 190f, true, Offset(headCenter.x - 14.5f * s, headCenter.y - 15.5f * s), Size(29f * s, 22f * s))
+        drawCircle(Color(0xFF1A1E2E), 2.6f * s, Offset(headCenter.x - 4.5f * s + dir * 1.5f * s, headCenter.y + 1f * s))
+        drawCircle(Color(0xFF1A1E2E), 2.6f * s, Offset(headCenter.x + 4.5f * s + dir * 1.5f * s, headCenter.y + 1f * s))
+        drawCircle(Color.White, 1.0f * s, Offset(headCenter.x - 5.2f * s + dir * 1.5f * s, headCenter.y))
+        drawCircle(Color.White, 1.0f * s, Offset(headCenter.x + 3.8f * s + dir * 1.5f * s, headCenter.y))
+
+        // Multi-Phase Class Signature Weapon Animation!
+        val prog = attackProgress.coerceIn(0f, 1f)
+        val swingAngle = if (!attackSwing) {
+            0f
+        } else {
+            when (comboStep) {
+                1 -> dir * (-42f + prog * 150f)      // Overhead cleave
+                2 -> dir * (95f - prog * 145f)       // Reverse backhand slash
+                else -> dir * (-35f + prog * 360f)   // 3rd-hit / Skill spinning finisher!
             }
-            HeroClass.SHADE -> {
-                // Twin glowing daggers
-                drawLine(Color(0xFFCE93D8), Offset(pos.x + dir * 13f * s, pos.y - 22f * s), Offset(pos.x + dir * 25f * s, pos.y - 32f * s), 4f * s, StrokeCap.Round)
-                drawLine(Color(0xFFCE93D8), Offset(pos.x - dir * 13f * s, pos.y - 22f * s), Offset(pos.x - dir * 23f * s, pos.y - 30f * s), 4f * s, StrokeCap.Round)
+        }
+        val trailAlpha = if (attackSwing) (1f - prog).coerceIn(0f, 1f) * 0.78f else 0f
+
+        // Class-specific motion trail & casting circle
+        if (attackSwing && trailAlpha > 0.05f) {
+            when (heroClass) {
+                HeroClass.VANGUARD, HeroClass.WARDEN -> {
+                    val arcR = (if (comboStep == 3) 44f else 34f) * s
+                    drawArc(
+                        color = attackColor.copy(alpha = trailAlpha),
+                        startAngle = if (dir > 0) -80f else 100f,
+                        sweepAngle = if (comboStep == 3) 300f * prog else 155f * prog,
+                        useCenter = false,
+                        topLeft = Offset(pos.x - arcR, pos.y - 26f * s - arcR * 0.75f),
+                        size = Size(arcR * 2f, arcR * 1.5f),
+                        style = Stroke(width = 8f * s * trailAlpha + 2f, cap = StrokeCap.Round)
+                    )
+                }
+                HeroClass.SHADE -> {
+                    // X-shaped twin shadow slash!
+                    val len = 30f * s * (0.4f + 0.6f * prog)
+                    val cxS = pos.x + dir * 20f * s
+                    val cyS = pos.y - 24f * s
+                    drawLine(attackColor.copy(alpha = trailAlpha), Offset(cxS - len * 0.6f, cyS - len * 0.5f), Offset(cxS + len * 0.6f, cyS + len * 0.5f), 4.5f * s, StrokeCap.Round)
+                    drawLine(Color(0xFFE040FB).copy(alpha = trailAlpha), Offset(cxS + len * 0.6f, cyS - len * 0.5f), Offset(cxS - len * 0.6f, cyS + len * 0.5f), 4.5f * s, StrokeCap.Round)
+                }
+                HeroClass.ARCANIST, HeroClass.CLERIC -> {
+                    // Spinning Aether / Sun Rune Ring around hero!
+                    val r = 30f * s * (0.65f + 0.45f * prog)
+                    drawCircle(attackColor.copy(alpha = trailAlpha), r, Offset(pos.x, pos.y - 26f * s), style = Stroke(3.5f * s))
+                    drawCircle(attackColor.copy(alpha = trailAlpha * 0.25f), r * 0.75f, Offset(pos.x, pos.y - 26f * s))
+                }
+                HeroClass.RANGER -> {
+                    // Glowing bowstring flash & arrow streak
+                    drawLine(
+                        attackColor.copy(alpha = trailAlpha),
+                        Offset(pos.x + dir * 10f * s, pos.y - 26f * s),
+                        Offset(pos.x + dir * (22f + 34f * prog) * s, pos.y - 26f * s),
+                        4f * s,
+                        StrokeCap.Round
+                    )
+                }
             }
-            HeroClass.ARCANIST -> {
-                // Aether Crystal Staff
-                drawLine(Color(0xFF795548), Offset(pos.x + dir * 15f * s, pos.y - 8f * s), Offset(pos.x + dir * 19f * s, pos.y - 52f * s), 4f * s, StrokeCap.Round)
-                drawCircle(Color(0xFF3CE5E0), 6.5f * s, Offset(pos.x + dir * 19f * s, pos.y - 54f * s))
-            }
-            HeroClass.CLERIC -> {
-                // Golden Sun Scepter
-                drawLine(Color(0xFFD69E2E), Offset(pos.x + dir * 15f * s, pos.y - 10f * s), Offset(pos.x + dir * 18f * s, pos.y - 48f * s), 4f * s, StrokeCap.Round)
-                drawCircle(Color(0xFFFFF176), 7f * s, Offset(pos.x + dir * 18f * s, pos.y - 50f * s))
+        }
+
+        withTransform({ rotate(if (heroClass == HeroClass.RANGER) 0f else swingAngle, pivot = Offset(pos.x + dir * 13f * s, pos.y - 24f * s)) }) {
+            when (heroClass) {
+                HeroClass.VANGUARD -> {
+                    drawLine(Color(0xFFE2E8F0), Offset(pos.x + dir * 13f * s, pos.y - 22f * s), Offset(pos.x + dir * 25f * s, pos.y - 56f * s), 6.5f * s, StrokeCap.Round)
+                    if (attackSwing) {
+                        drawLine(attackColor.copy(alpha = 0.85f), Offset(pos.x + dir * 14f * s, pos.y - 24f * s), Offset(pos.x + dir * 25f * s, pos.y - 56f * s), 3f * s, StrokeCap.Round)
+                    }
+                    drawLine(Color(0xFFFFD882), Offset(pos.x + dir * 9f * s, pos.y - 26f * s), Offset(pos.x + dir * 19f * s, pos.y - 22f * s), 4f * s)
+                }
+                HeroClass.WARDEN -> {
+                    val bashPush = if (attackSwing) dir * sin(prog * PI.toFloat()) * 8f * s else 0f
+                    drawRoundRect(Color(0xFF1E4E8C), Offset(pos.x - dir * 22f * s + bashPush, pos.y - 34f * s), Size(14f * s, 24f * s), CornerRadius(5f * s))
+                    drawRoundRect(Color(0xFFFFD882), Offset(pos.x - dir * 22f * s + bashPush, pos.y - 34f * s), Size(14f * s, 24f * s), CornerRadius(5f * s), style = Stroke(2f * s))
+                    drawLine(Color(0xFFE2E8F0), Offset(pos.x + dir * 13f * s, pos.y - 22f * s), Offset(pos.x + dir * 22f * s, pos.y - 46f * s), 4.5f * s, StrokeCap.Round)
+                }
+                HeroClass.RANGER -> {
+                    val pull = if (attackSwing) sin(prog * PI.toFloat()) * 7f * s else 0f
+                    drawArc(Color(0xFFC68642), if (dir > 0) -70f else 110f, 140f, false, Offset(pos.x + dir * 4f * s, pos.y - 42f * s), Size(22f * s, 32f * s), style = Stroke(3.5f * s))
+                    // Bowstring pulled back
+                    val bowX = pos.x + dir * 14f * s
+                    drawLine(Color.White.copy(alpha = 0.7f), Offset(bowX, pos.y - 40f * s), Offset(bowX - dir * pull, pos.y - 26f * s), 1.5f * s)
+                    drawLine(Color.White.copy(alpha = 0.7f), Offset(bowX, pos.y - 12f * s), Offset(bowX - dir * pull, pos.y - 26f * s), 1.5f * s)
+                }
+                HeroClass.SHADE -> {
+                    drawLine(Color(0xFFCE93D8), Offset(pos.x + dir * 13f * s, pos.y - 22f * s), Offset(pos.x + dir * 27f * s, pos.y - 34f * s), 4.5f * s, StrokeCap.Round)
+                    drawLine(Color(0xFFCE93D8), Offset(pos.x - dir * 13f * s, pos.y - 22f * s), Offset(pos.x - dir * 25f * s, pos.y - 32f * s), 4.5f * s, StrokeCap.Round)
+                }
+                HeroClass.ARCANIST -> {
+                    drawLine(Color(0xFF795548), Offset(pos.x + dir * 15f * s, pos.y - 8f * s), Offset(pos.x + dir * 19f * s, pos.y - 52f * s), 4f * s, StrokeCap.Round)
+                    val orbR = (if (attackSwing) 9.5f else 6.5f) * s
+                    drawCircle(Color(0xFF3CE5E0), orbR, Offset(pos.x + dir * 19f * s, pos.y - 54f * s))
+                    if (attackSwing) {
+                        drawCircle(Color.White, 4.5f * s, Offset(pos.x + dir * 19f * s, pos.y - 54f * s))
+                    }
+                }
+                HeroClass.CLERIC -> {
+                    drawLine(Color(0xFFD69E2E), Offset(pos.x + dir * 15f * s, pos.y - 10f * s), Offset(pos.x + dir * 18f * s, pos.y - 48f * s), 4f * s, StrokeCap.Round)
+                    val orbR = (if (attackSwing) 10f else 7f) * s
+                    drawCircle(Color(0xFFFFF176), orbR, Offset(pos.x + dir * 18f * s, pos.y - 50f * s))
+                }
             }
         }
     }
@@ -695,6 +881,21 @@ fun DrawScope.drawHeroChibiSprite(
 private fun DrawScope.drawStylizedMonster(pos: Offset, shape: String, color: Color, s: Float, timeSec: Float) {
     val bob = sin(timeSec * 4.5f + pos.x) * 3f
     when (shape) {
+        "CHAMPION" -> {
+            // Armored PvP Rival Gladiator Champion
+            drawRoundRect(Color(0xFF8E1B3A), Offset(pos.x - 14f * s, pos.y - 38f * s + bob), Size(28f * s, 28f * s), CornerRadius(8f * s))
+            drawRoundRect(color, Offset(pos.x - 12f * s, pos.y - 34f * s + bob), Size(24f * s, 24f * s), CornerRadius(7f * s))
+            drawRoundRect(Color(0xFFFFD882), Offset(pos.x - 12f * s, pos.y - 34f * s + bob), Size(24f * s, 24f * s), CornerRadius(7f * s), style = Stroke(2.2f * s))
+            // Horned Gladiator Helm
+            drawCircle(Color(0xFF2B2D42), 13f * s, Offset(pos.x, pos.y - 46f * s + bob))
+            drawLine(Color(0xFFFFD882), Offset(pos.x - 10f * s, pos.y - 52f * s + bob), Offset(pos.x - 18f * s, pos.y - 64f * s + bob), 3.5f * s, StrokeCap.Round)
+            drawLine(Color(0xFFFFD882), Offset(pos.x + 10f * s, pos.y - 52f * s + bob), Offset(pos.x + 18f * s, pos.y - 64f * s + bob), 3.5f * s, StrokeCap.Round)
+            // Visor glowing crimson eyes
+            drawCircle(Color(0xFFFF3D57), 2.8f * s, Offset(pos.x - 4.5f * s, pos.y - 45f * s + bob))
+            drawCircle(Color(0xFFFF3D57), 2.8f * s, Offset(pos.x + 4.5f * s, pos.y - 45f * s + bob))
+            // Rival Greatsword
+            drawLine(Color(0xFFFF8A80), Offset(pos.x + 14f * s, pos.y - 20f * s + bob), Offset(pos.x + 28f * s, pos.y - 54f * s + bob), 5.5f * s, StrokeCap.Round)
+        }
         "TURTLE" -> {
             drawOval(Color(0xFF1F4E4A), Offset(pos.x - 24f * s, pos.y - 28f * s + bob), Size(48f * s, 26f * s))
             drawOval(color, Offset(pos.x - 20f * s, pos.y - 26f * s + bob), Size(40f * s, 20f * s))
@@ -714,9 +915,7 @@ private fun DrawScope.drawStylizedMonster(pos: Offset, shape: String, color: Col
         "VAELOR", "GOLEM" -> {
             drawRoundRect(Color(0xFF28204B), Offset(pos.x - 22f * s, pos.y - 44f * s + bob), Size(44f * s, 40f * s), CornerRadius(12f * s))
             drawRoundRect(color, Offset(pos.x - 22f * s, pos.y - 44f * s + bob), Size(44f * s, 40f * s), CornerRadius(12f * s), style = Stroke(3.5f * s))
-            // Glowing Aether Core on chest
             drawCircle(Color(0xFF00E5FF), 8f * s, Offset(pos.x, pos.y - 26f * s + bob))
-            // Crystal crown spikes
             val crown = Path().apply {
                 moveTo(pos.x - 14f * s, pos.y - 44f * s + bob)
                 lineTo(pos.x, pos.y - 64f * s + bob)
@@ -728,7 +927,6 @@ private fun DrawScope.drawStylizedMonster(pos: Offset, shape: String, color: Col
             drawCircle(Color(0xFFFFD600), 3.5f * s, Offset(pos.x + 7f * s, pos.y - 36f * s + bob))
         }
         else -> {
-            // Wolf / Beetle / Stag / Spider stylized body
             drawOval(color, Offset(pos.x - 18f * s, pos.y - 24f * s + bob), Size(36f * s, 20f * s))
             drawCircle(color, 11f * s, Offset(pos.x + 12f * s, pos.y - 26f * s + bob))
             drawCircle(Color(0xFFFFEB3B), 2.4f * s, Offset(pos.x + 16f * s, pos.y - 28f * s + bob))

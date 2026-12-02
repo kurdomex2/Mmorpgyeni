@@ -234,6 +234,84 @@
         { "item_id": "mat_protect_talisman", "chance": 1.0 },
         { "item_id": "mat_crystal_shard", "chance": 1.0 }
       ]
+    },
+    {
+      "id": "mob_canyon_golem",
+      "name_tr": "Kızıl Kanyon Golemi",
+      "name_en": "Crimson Canyon Golem",
+      "level": 14,
+      "hp": 960,
+      "phys_atk": 68,
+      "defense": 48,
+      "behavior": "AGGRESSIVE",
+      "aggro_range": 13,
+      "leash": 38,
+      "attack_range": 3.4,
+      "move_speed": 3.1,
+      "xp": 360,
+      "gold_min": 120,
+      "gold_max": 200,
+      "respawn_sec": 28,
+      "is_boss": false,
+      "color": "#D84315",
+      "shape": "GOLEM",
+      "drops": [
+        { "item_id": "mat_enhance_stone", "chance": 0.65 },
+        { "item_id": "gem_atk_t1", "chance": 0.35 },
+        { "item_id": "arm_cloak_crystal", "chance": 0.18 }
+      ]
+    },
+    {
+      "id": "wb_ignisrex",
+      "name_tr": "Dünya Boss'u: Ignisrex",
+      "name_en": "World Boss: Ignisrex",
+      "level": 18,
+      "hp": 3600,
+      "phys_atk": 84,
+      "defense": 46,
+      "behavior": "AGGRESSIVE",
+      "aggro_range": 16,
+      "leash": 45,
+      "attack_range": 4.4,
+      "move_speed": 3.6,
+      "xp": 1850,
+      "gold_min": 900,
+      "gold_max": 1400,
+      "respawn_sec": 180,
+      "is_boss": true,
+      "color": "#FF5722",
+      "shape": "WYVERN",
+      "drops": [
+        { "item_id": "acc_ring_vaelor", "chance": 0.60 },
+        { "item_id": "wpn_vaelor_relic", "chance": 0.60 },
+        { "item_id": "mat_protect_talisman", "chance": 1.0 },
+        { "item_id": "gem_atk_t2", "chance": 0.85 }
+      ]
+    },
+    {
+      "id": "arena_rival_champion",
+      "name_tr": "Arena Şampiyonu Kaelen",
+      "name_en": "Arena Champion Kaelen",
+      "level": 10,
+      "hp": 1450,
+      "phys_atk": 62,
+      "defense": 36,
+      "behavior": "AGGRESSIVE",
+      "aggro_range": 30,
+      "leash": 50,
+      "attack_range": 3.6,
+      "move_speed": 4.5,
+      "xp": 480,
+      "gold_min": 240,
+      "gold_max": 360,
+      "respawn_sec": 999,
+      "is_boss": true,
+      "color": "#E5B85B",
+      "shape": "CHAMPION",
+      "drops": [
+        { "item_id": "mat_enhance_stone", "chance": 1.0 },
+        { "item_id": "gem_crit_t1", "chance": 0.50 }
+      ]
     }
   ]
 }

@@ -36,6 +36,7 @@ import com.example.aethermoor.data.*
 import com.example.aethermoor.engine.*
 import com.example.aethermoor.entity.MobAiState
 import com.example.aethermoor.entity.MobEntity
+import com.example.aethermoor.social.*
 import com.example.ui.theme.*
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -57,6 +58,15 @@ fun GameHudOverlay(
     onStopAutoWalk: () -> Unit,
     onToggleQuestTracker: () -> Unit,
     onOpenModal: (HudModal) -> Unit,
+    onOpenSocialTab: (Int) -> Unit,
+    onZoomIn: () -> Unit,
+    onZoomOut: () -> Unit,
+    onCycleCameraAngle: () -> Unit,
+    onQuickTravelWorldBoss: () -> Unit,
+    onLeaveArena: () -> Unit,
+    onToggleChat: () -> Unit,
+    onSendChat: (ChatChannel, String) -> Unit,
+    onTriggerEmote: (HeroEmote) -> Unit,
     onAcceptQuest: (String) -> Unit,
     onTurnInQuest: (String) -> Unit,
     onCloseDialogue: () -> Unit,
@@ -73,6 +83,7 @@ fun GameHudOverlay(
     val classSkills = catalog.skillsByClass[profile.heroClass].orEmpty()
     val potionCount = profile.inventory.filter { it.defId == "potion_hp_small" || it.defId == "potion_hp_medium" }.sumOf { it.quantity }
     val selectedMount = profile.selectedMountId?.let { catalog.mounts[it] }
+    val unreadMailCount = profile.social.mail.count { !it.claimed }
 
     Box(
         modifier = Modifier
@@ -105,7 +116,7 @@ fun GameHudOverlay(
             )
         }
 
-        // --- TOP-CENTER: Target Frame & Toast Notification ---
+        // --- TOP-CENTER: Target Frame, Arena/World Boss Banner & Toast Notification ---
         Column(
             modifier = Modifier.align(Alignment.TopCenter),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -117,7 +128,65 @@ fun GameHudOverlay(
                     distanceM = hypot(targetMob.x - world.playerX, targetMob.y - world.playerY),
                     lang = lang
                 )
+            } else if (world.isPvpArena) {
+                Surface(
+                    color = ObsidianPanel,
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(1.2.dp, HpCrimson)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = if (lang == Language.TR) {
+                                world.arenaResultTr ?: "1v1 KOLEZYUM • ELO ${profile.social.arena.elo}"
+                            } else {
+                                world.arenaResultEn ?: "1v1 COLOSSEUM • ELO ${profile.social.arena.elo}"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = WarmGoldBright,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = Strings.tr(lang, "Çık", "Exit"),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = ObsidianBg,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(BurnishedGold)
+                                .clickable { onLeaveArena() }
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                                .testTag("leave_arena_button")
+                        )
+                    }
+                }
+            } else if (world.worldBossAlive && world.zone?.id != "crimson_canyon" && world.zone?.isDungeon != true) {
+                Surface(
+                    onClick = onQuickTravelWorldBoss,
+                    color = Color(0xCC2A1216),
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(1.dp, Color(0xFFFF7043)),
+                    modifier = Modifier.testTag("world_boss_alert_chip")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(Icons.Default.Whatshot, contentDescription = null, tint = Color(0xFFFF8A65), modifier = Modifier.size(14.dp))
+                        Text(
+                            Strings.tr(lang, "Dünya Bossu: Ignisrex Aktif! (Işınlan)", "World Boss: Ignisrex Live! (Travel)"),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFFFCCBC)
+                        )
+                    }
+                }
             }
+
             AnimatedVisibility(visible = state.toast != null) {
                 state.toast?.let { toast ->
                     Surface(
@@ -136,13 +205,13 @@ fun GameHudOverlay(
             }
         }
 
-        // --- TOP-RIGHT: Circular Minimap + Quick Action Menu + FPS ---
+        // --- TOP-RIGHT: Circular Minimap + Camera Zoom/Angle Pill + Quick Action Menu + FPS ---
         Row(
             modifier = Modifier.align(Alignment.TopEnd),
             verticalAlignment = Alignment.Top,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // Quick Icon Row beside Minimap
+            // Quick Icon Rows beside Minimap
             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     MiniHudIcon(Icons.Default.Backpack, Strings.bag(lang), "hud_bag_button") { onOpenModal(HudModal.CHARACTER_BAG) }
@@ -151,27 +220,41 @@ fun GameHudOverlay(
                     MiniHudIcon(Icons.Default.Pets, Strings.petsMounts(lang), "hud_pets_button") { onOpenModal(HudModal.PETS_MOUNTS) }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    MiniHudIcon(Icons.Default.Castle, Strings.dungeon(lang), "hud_dungeon_button") { onOpenModal(HudModal.DUNGEON_MAP) }
-                    MiniHudIcon(Icons.Default.Assignment, Strings.quests(lang), "hud_quests_button") { onOpenModal(HudModal.QUESTS) }
-                    MiniHudIcon(Icons.Default.Settings, Strings.settings(lang), "hud_settings_button") { onOpenModal(HudModal.ACHIEVEMENTS_SETTINGS) }
+                    MiniHudIcon(Icons.Default.EmojiEvents, Strings.tr(lang, "PvP Arena", "PvP Arena"), "hud_arena_button") { onOpenSocialTab(0) }
+                    MiniHudIcon(Icons.Default.Groups, Strings.tr(lang, "Lonca", "Guild"), "hud_guild_button") { onOpenSocialTab(1) }
+                    MiniHudIcon(Icons.Default.Storefront, Strings.tr(lang, "Müzayede", "Auction"), "hud_auction_button") { onOpenSocialTab(2) }
+                    MiniHudIcon(Icons.Default.Mail, Strings.tr(lang, "Posta", "Mail"), "hud_mail_button", badgeCount = unreadMailCount) { onOpenSocialTab(3) }
                 }
-                if (state.settings.showFps) {
-                    Surface(color = ObsidianPanel, shape = RoundedCornerShape(6.dp)) {
-                        Text(
-                            "${world.fps} FPS • ${if (world.mountFlight.isFlying) "ALT ${world.mountFlight.altitudeMeters.toInt()}m" else "GS ${stats.gearScore}"}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = AetherCyan,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (state.settings.showFps) {
+                        Surface(color = ObsidianPanel, shape = RoundedCornerShape(6.dp)) {
+                            Text(
+                                "${world.fps} FPS • ${if (world.mountFlight.isFlying) "ALT ${world.mountFlight.altitudeMeters.toInt()}m" else "GS ${stats.gearScore}"}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = AetherCyan,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
                     }
+                    MiniHudIcon(Icons.Default.Castle, Strings.dungeon(lang), "hud_dungeon_button") { onOpenModal(HudModal.DUNGEON_MAP) }
+                    MiniHudIcon(Icons.Default.Settings, Strings.settings(lang), "hud_settings_button") { onOpenModal(HudModal.ACHIEVEMENTS_SETTINGS) }
                 }
             }
 
-            CircularMinimap(
-                world = world,
-                lang = lang,
-                onClickMap = { onOpenModal(HudModal.DUNGEON_MAP) }
-            )
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                CircularMinimap(
+                    world = world,
+                    lang = lang,
+                    onClickMap = { onOpenModal(HudModal.DUNGEON_MAP) }
+                )
+                CameraControlPill(
+                    camera = state.camera,
+                    lang = lang,
+                    onZoomOut = onZoomOut,
+                    onCycleAngle = onCycleCameraAngle,
+                    onZoomIn = onZoomIn
+                )
+            }
         }
 
         // --- BOTTOM-LEFT: Virtual Joystick + XP Bar & Currency ---
@@ -203,11 +286,11 @@ fun GameHudOverlay(
             }
         }
 
-        // --- BOTTOM-CENTER: Context Interaction Prompt & Flight Stamina ---
+        // --- BOTTOM-CENTER: Context Interaction Prompt, Flight Stamina & Collapsible Chat/Emotes ---
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 10.dp),
+                .padding(bottom = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
@@ -240,6 +323,14 @@ fun GameHudOverlay(
                     Text(if (lang == Language.TR) near.labelTr else near.labelEn, fontWeight = FontWeight.Bold)
                 }
             }
+            ChatAndEmoteHudStrip(
+                messages = state.chatMessages,
+                expanded = state.chatExpanded,
+                lang = lang,
+                onToggleExpand = onToggleChat,
+                onSend = onSendChat,
+                onEmote = onTriggerEmote
+            )
         }
 
         // --- BOTTOM-RIGHT: Manual Combat Radial Cluster OR Flight Controls ---
@@ -912,16 +1003,211 @@ private fun HoldControlButton(
 }
 
 @Composable
-private fun MiniHudIcon(icon: ImageVector, desc: String, tag: String, onClick: () -> Unit) {
+private fun MiniHudIcon(
+    icon: ImageVector,
+    desc: String,
+    tag: String,
+    badgeCount: Int = 0,
+    onClick: () -> Unit
+) {
+    Box {
+        Surface(
+            onClick = onClick,
+            shape = RoundedCornerShape(10.dp),
+            color = ObsidianPanel,
+            border = BorderStroke(1.dp, BurnishedGold.copy(alpha = 0.65f)),
+            modifier = Modifier.size(38.dp).testTag(tag)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(icon, contentDescription = desc, tint = WarmGoldBright, modifier = Modifier.size(19.dp))
+            }
+        }
+        if (badgeCount > 0) {
+            Surface(
+                color = HpCrimson,
+                shape = CircleShape,
+                modifier = Modifier.align(Alignment.TopEnd).size(15.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text("$badgeCount", fontSize = 8.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CameraControlPill(
+    camera: CameraState,
+    lang: Language,
+    onZoomOut: () -> Unit,
+    onCycleAngle: () -> Unit,
+    onZoomIn: () -> Unit
+) {
     Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(10.dp),
-        color = ObsidianPanel,
-        border = BorderStroke(1.dp, BurnishedGold.copy(alpha = 0.65f)),
-        modifier = Modifier.size(40.dp).testTag(tag)
+        shape = RoundedCornerShape(50),
+        color = ObsidianPanel.copy(alpha = 0.9f),
+        border = BorderStroke(1.dp, AetherCyan.copy(alpha = 0.7f))
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = desc, tint = WarmGoldBright, modifier = Modifier.size(20.dp))
+        Row(
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .clickable { onZoomOut() }
+                    .testTag("camera_zoom_out_button"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Default.ZoomOut, contentDescription = Strings.tr(lang, "Uzaklaştır", "Zoom Out"), tint = AetherCyan, modifier = Modifier.size(16.dp))
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(ObsidianCard)
+                    .clickable { onCycleAngle() }
+                    .padding(horizontal = 6.dp, vertical = 3.dp)
+                    .testTag("camera_angle_button"),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "${(camera.clampedZoom * 100).roundToInt()}%",
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = WarmGoldBright
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .clickable { onZoomIn() }
+                    .testTag("camera_zoom_in_button"),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Default.ZoomIn, contentDescription = Strings.tr(lang, "Yakınlaştır", "Zoom In"), tint = AetherCyan, modifier = Modifier.size(16.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatAndEmoteHudStrip(
+    messages: List<ChatMessage>,
+    expanded: Boolean,
+    lang: Language,
+    onToggleExpand: () -> Unit,
+    onSend: (ChatChannel, String) -> Unit,
+    onEmote: (HeroEmote) -> Unit
+) {
+    var selectedChannel by remember { mutableStateOf(ChatChannel.WORLD) }
+    var draft by remember { mutableStateOf("") }
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = ObsidianPanel.copy(alpha = if (expanded) 0.94f else 0.76f),
+        border = BorderStroke(1.dp, if (expanded) BurnishedGold else ObsidianBorder),
+        modifier = Modifier.width(if (expanded) 340.dp else 258.dp)
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            // Header row: Emote shortcuts + Expand/Collapse toggle
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    HeroEmote.entries.forEach { emote ->
+                        Text(
+                            text = emote.icon,
+                            fontSize = 13.sp,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(ObsidianCard)
+                                .clickable { onEmote(emote) }
+                                .padding(horizontal = 5.dp, vertical = 2.dp)
+                                .testTag("emote_${emote.name.lowercase()}")
+                        )
+                    }
+                }
+                Icon(
+                    if (expanded) Icons.Default.ExpandMore else Icons.Default.Chat,
+                    contentDescription = "Chat",
+                    tint = WarmGoldBright,
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clickable { onToggleExpand() }
+                        .testTag("chat_toggle_button")
+                )
+            }
+
+            if (expanded) {
+                // Channel filter pills
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf(ChatChannel.WORLD, ChatChannel.ZONE, ChatChannel.GUILD).forEach { ch ->
+                        val active = selectedChannel == ch
+                        Text(
+                            text = if (lang == Language.TR) ch.nameTr else ch.nameEn,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (active) ObsidianBg else Color(ch.colorHex),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(if (active) Color(ch.colorHex) else ObsidianCard)
+                                .clickable { selectedChannel = ch }
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+                // Message feed (last 4)
+                messages.takeLast(4).forEach { m ->
+                    Text(
+                        text = "[${if (lang == Language.TR) m.channel.nameTr else m.channel.nameEn}] ${m.sender}: ${m.text(lang)}",
+                        fontSize = 10.sp,
+                        color = Color(m.channel.colorHex),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                // Input row
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    OutlinedTextField(
+                        value = draft,
+                        onValueChange = { if (it.length <= 60) draft = it },
+                        singleLine = true,
+                        placeholder = { Text(Strings.tr(lang, "Mesaj yaz...", "Type message..."), fontSize = 10.sp) },
+                        textStyle = MaterialTheme.typography.bodySmall.copy(color = TextPrimary),
+                        modifier = Modifier.weight(1f).height(44.dp).testTag("chat_input_field")
+                    )
+                    IconButton(
+                        onClick = {
+                            if (draft.isNotBlank()) {
+                                onSend(selectedChannel, draft)
+                                draft = ""
+                            }
+                        },
+                        modifier = Modifier.size(36.dp).testTag("chat_send_button")
+                    ) {
+                        Icon(Icons.Default.Send, contentDescription = "Send", tint = WarmGoldBright, modifier = Modifier.size(18.dp))
+                    }
+                }
+            } else {
+                // Collapsed 1-line chat ticker
+                val latest = messages.lastOrNull()
+                if (latest != null) {
+                    Text(
+                        text = "[${if (lang == Language.TR) latest.channel.nameTr else latest.channel.nameEn}] ${latest.sender}: ${latest.text(lang)}",
+                        fontSize = 9.sp,
+                        color = Color(latest.channel.colorHex),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.clickable { onToggleExpand() }
+                    )
+                }
+            }
         }
     }
 }

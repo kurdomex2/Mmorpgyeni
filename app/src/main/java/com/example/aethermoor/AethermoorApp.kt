@@ -83,7 +83,9 @@ fun AethermoorApp(viewModel: GameViewModel) {
                     catalog = viewModel.catalog,
                     language = lang,
                     highLod = highLod,
-                    onTapWorld = viewModel::onTapWorld
+                    onTapWorld = viewModel::onTapWorld,
+                    cameraState = state.camera,
+                    onPinchZoom = viewModel::multiplyCameraZoom
                 )
 
                 GameHudOverlay(
@@ -102,6 +104,15 @@ fun AethermoorApp(viewModel: GameViewModel) {
                     onStopAutoWalk = viewModel::stopAutoWalk,
                     onToggleQuestTracker = viewModel::toggleQuestTracker,
                     onOpenModal = viewModel::openModal,
+                    onOpenSocialTab = viewModel::openSocialModal,
+                    onZoomIn = { viewModel.adjustCameraZoom(0.18f) },
+                    onZoomOut = { viewModel.adjustCameraZoom(-0.18f) },
+                    onCycleCameraAngle = viewModel::cycleCameraAngle,
+                    onQuickTravelWorldBoss = { viewModel.travelToZone("crimson_canyon") },
+                    onLeaveArena = { viewModel.travelToZone(if (profile.faction == com.example.aethermoor.core.Faction.SOLARI) "solhaven" else "lunareach") },
+                    onToggleChat = viewModel::toggleChatExpanded,
+                    onSendChat = viewModel::sendChatMessage,
+                    onTriggerEmote = viewModel::triggerEmote,
                     onAcceptQuest = viewModel::acceptQuest,
                     onTurnInQuest = viewModel::turnInQuest,
                     onCloseDialogue = viewModel::closeModal,
@@ -168,6 +179,23 @@ fun AethermoorApp(viewModel: GameViewModel) {
                         catalog = viewModel.catalog,
                         lang = lang,
                         onEnterZone = viewModel::travelToZone,
+                        onClose = viewModel::closeModal
+                    )
+                    HudModal.SOCIAL_ARENA -> SocialEconomyArenaPanel(
+                        profile = profile,
+                        catalog = viewModel.catalog,
+                        lang = lang,
+                        initialTab = state.socialInitialTab,
+                        onEnterArena = viewModel::enterPvpArena,
+                        onBuyArenaItem = viewModel::buyArenaShopItem,
+                        onCreateOrJoinGuild = viewModel::createOrJoinGuild,
+                        onDonateGuild = viewModel::donateToGuild,
+                        onBuyGuildItem = viewModel::buyGuildShopItem,
+                        onBuyAuctionListing = viewModel::buyAuctionListing,
+                        onListAuctionItem = viewModel::listItemOnAuction,
+                        onInstantSellListing = viewModel::instantSellMyListing,
+                        onClaimMail = viewModel::claimMail,
+                        onClaimAllMail = viewModel::claimAllMail,
                         onClose = viewModel::closeModal
                     )
                     HudModal.ACHIEVEMENTS_SETTINGS -> AchievementsAndSettingsPanel(

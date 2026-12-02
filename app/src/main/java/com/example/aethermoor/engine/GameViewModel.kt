@@ -15,13 +15,15 @@ import com.example.aethermoor.net.GameServerGateway
 import com.example.aethermoor.net.OfflineLocalGateway
 import com.example.aethermoor.pets_mounts.PetMountSystem
 import com.example.aethermoor.quests.QuestEngine
+import com.example.aethermoor.social.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import java.util.UUID
 
 enum class AppScreen { TITLE_SERVER, CHAR_SELECT, CHAR_CREATE, IN_GAME }
 
 enum class HudModal {
-    NONE, CHARACTER_BAG, SKILLS, ENHANCE_CRAFT_SHOP, QUESTS, PETS_MOUNTS, DUNGEON_MAP, ACHIEVEMENTS_SETTINGS
+    NONE, CHARACTER_BAG, SKILLS, ENHANCE_CRAFT_SHOP, QUESTS, PETS_MOUNTS, DUNGEON_MAP, SOCIAL_ARENA, ACHIEVEMENTS_SETTINGS
 }
 
 data class ActiveDialogue(
@@ -44,10 +46,29 @@ data class GameUiState(
     val derivedStats: DerivedStats? = null,
     val world: WorldRenderSnapshot = WorldRenderSnapshot(),
     val activeModal: HudModal = HudModal.NONE,
+    val socialInitialTab: Int = 0,
     val activeDialogue: ActiveDialogue? = null,
     val settings: GameSettings = GameSettings(),
     val toast: ToastBanner? = null,
-    val questTrackerExpanded: Boolean = true
+    val questTrackerExpanded: Boolean = true,
+    val camera: CameraState = CameraState(),
+    val chatMessages: List<ChatMessage> = defaultInitialChat(),
+    val chatExpanded: Boolean = false
+)
+
+private fun defaultInitialChat(): List<ChatMessage> = listOf(
+    ChatMessage(
+        channel = ChatChannel.SYSTEM,
+        sender = "Aethermoor",
+        textTr = "Dünya Bossu Alev Ejderi Ignisrex Kızıl Kanyon'da aktif! Posta kutundaki hoş geldin hediyesini almayı unutma.",
+        textEn = "World Boss Ignisrex is active in Crimson Canyon! Don't forget to claim your Welcome Gift in Mailbox."
+    ),
+    ChatMessage(
+        channel = ChatChannel.WORLD,
+        sender = "KaelVanguard",
+        textTr = "Kolezyum 1v1 Arenası açıldı! Kristal Mağarası için hazır olan var mı?",
+        textEn = "Colosseum 1v1 Arena is open! Anyone ready for Crystal Cave?"
+    )
 )
 
 class GameViewModel(application: Application) : AndroidViewModel(application) {
@@ -64,7 +85,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         catalog = catalog,
         onSound = { soundEngine.play(it) },
         onToast = { tr, en -> showToast(tr, en) },
-        onProfileMutated = { mutator -> mutateActiveProfile(mutator) }
+        onProfileMutated = { mutator -> mutateActiveProfile(mutator) },
+        onSystemChat = { tr, en -> appendSystemChat(tr, en) }
     )
 
     private var serverObserverJob: Job? = null
@@ -170,12 +192,320 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(activeModal = modal, activeDialogue = null) }
     }
 
+    fun openSocialModal(tabIndex: Int = 0) {
+        _uiState.update { it.copy(activeModal = HudModal.SOCIAL_ARENA, socialInitialTab = tabIndex, activeDialogue = null) }
+    }
+
     fun closeModal() {
         _uiState.update { it.copy(activeModal = HudModal.NONE, activeDialogue = null) }
     }
 
     fun toggleQuestTracker() {
         _uiState.update { it.copy(questTrackerExpanded = !it.questTrackerExpanded) }
+    }
+
+    // --- Camera Zoom & Pitch Angle Controls ---
+    fun adjustCameraZoom(delta: Float) {
+        _uiState.update { st ->
+            val next = (st.camera.zoom + delta).coerceIn(0.62f, 1.85f)
+            st.copy(camera = st.camera.copy(zoom = next))
+        }
+    }
+
+    fun multiplyCameraZoom(factor: Float) {
+        _uiState.update { st ->
+            val next = (st.camera.zoom * factor).coerceIn(0.62f, 1.85f)
+            st.copy(camera = st.camera.copy(zoom = next))
+        }
+    }
+
+    fun cycleCameraAngle() {
+        _uiState.update { st ->
+            val presets = CameraAnglePreset.entries
+            val nextPreset = presets[(presets.indexOf(st.camera.preset) + 1) % presets.size]
+            st.copy(camera = CameraState(zoom = nextPreset.defaultZoom, preset = nextPreset))
+        }
+        val preset = _uiState.value.camera.preset
+        showToast("Kamera Açısı: ${preset.nameTr}", "Camera Angle: ${preset.nameEn}")
+    }
+
+    // --- Chat & Emotes ---
+    fun toggleChatExpanded() {
+        _uiState.update { it.copy(chatExpanded = !it.chatExpanded) }
+    }
+
+    fun sendChatMessage(channel: ChatChannel, rawText: String) {
+        val text = rawText.trim()
+        if (text.isEmpty()) return
+        val sender = _uiState.value.activeProfile?.name ?: "Hero"
+        val msg = ChatMessage(channel = channel, sender = sender, textTr = text, textEn = text)
+        _uiState.update { st ->
+            st.copy(chatMessages = (st.chatMessages + msg).takeLast(40))
+        }
+    }
+
+    private fun appendSystemChat(tr: String, en: String) {
+        val msg = ChatMessage(channel = ChatChannel.SYSTEM, sender = "Sistem", textTr = tr, textEn = en)
+        _uiState.update { st ->
+            st.copy(chatMessages = (st.chatMessages + msg).takeLast(40))
+        }
+    }
+
+    fun triggerEmote(emote: HeroEmote) {
+        simulation.triggerEmote(emote)
+        val sender = _uiState.value.activeProfile?.name ?: "Hero"
+        val msg = ChatMessage(
+            channel = ChatChannel.ZONE,
+            sender = sender,
+            textTr = "${emote.icon} ${emote.labelTr}",
+            textEn = "${emote.icon} ${emote.labelEn}"
+        )
+        _uiState.update { st -> st.copy(chatMessages = (st.chatMessages + msg).takeLast(40)) }
+    }
+
+    // --- PvP Colosseum 1v1 Arena ---
+    fun enterPvpArena() {
+        travelToZone("colosseum_arena", DungeonDifficulty.NORMAL)
+        showToast("Kolezyum 1v1 Arenası! (PvP: Hasar x0.60, Şifa x0.70, CC x0.50)", "Colosseum 1v1 Arena! (PvP: Dmg x0.60, Heal x0.70, CC x0.50)")
+    }
+
+    fun buyArenaShopItem(itemDefId: String, apCost: Int) {
+        val p = _uiState.value.activeProfile ?: return
+        val def = catalog.items[itemDefId] ?: return
+        if (p.social.arena.arenaPoints < apCost) {
+            showToast("Yetersiz Arena Puanı ($apCost AP gerekli)!", "Not enough Arena Points ($apCost AP required)!")
+            return
+        }
+        mutateActiveProfile { cur ->
+            cur.copy(
+                inventory = ItemSystem.addItemToInventory(cur.inventory, def, 1),
+                social = cur.social.copy(arena = cur.social.arena.copy(arenaPoints = cur.social.arena.arenaPoints - apCost))
+            )
+        }
+        soundEngine.play(SoundEffect.ENHANCE_SUCCESS)
+        showToast("Arena Ödülü alındı: ${def.nameTr}", "Arena Reward claimed: ${def.nameEn}")
+        saveActiveProfileNow()
+    }
+
+    // --- Guild System (GDD Section 14) ---
+    fun createOrJoinGuild(guildNameRaw: String) {
+        val name = guildNameRaw.trim()
+        if (name.length < 3 || name.length > 14) {
+            showToast("Lonca adı 3-14 karakter olmalıdır!", "Guild name must be 3-14 characters!")
+            return
+        }
+        mutateActiveProfile { cur ->
+            val nextGuild = GuildState(
+                joined = true,
+                name = name,
+                level = 1,
+                exp = 0,
+                contribution = 100,
+                guildPoints = 120
+            )
+            cur.copy(social = cur.social.copy(guild = nextGuild))
+        }
+        soundEngine.play(SoundEffect.LEVEL_UP)
+        appendSystemChat("<$name> loncasına katıldın! (+%1 XP/Altın, +%0.8 Saldırı)", "Joined guild <$name>! (+1% XP/Gold, +0.8% ATK)")
+        showToast("Lonca kuruldu: <$name>!", "Guild joined: <$name>!")
+        saveActiveProfileNow()
+    }
+
+    fun donateToGuild(goldAmount: Long) {
+        val p = _uiState.value.activeProfile ?: return
+        if (!p.social.guild.joined) return
+        if (p.gold < goldAmount) {
+            showToast("Yetersiz altın ($goldAmount G gerekli)!", "Not enough gold ($goldAmount G required)!")
+            return
+        }
+        val expGain = (goldAmount / 4L).toInt().coerceAtLeast(25)
+        val gpGain = (goldAmount / 5L).toInt().coerceAtLeast(20)
+        mutateActiveProfile { cur ->
+            val g = cur.social.guild
+            var nextLv = g.level
+            var nextExp = g.exp + expGain
+            while (nextLv < 10 && nextExp >= nextLv * 250) {
+                nextExp -= nextLv * 250
+                nextLv++
+            }
+            cur.copy(
+                gold = cur.gold - goldAmount,
+                social = cur.social.copy(
+                    guild = g.copy(
+                        level = nextLv,
+                        exp = nextExp,
+                        contribution = g.contribution + expGain,
+                        guildPoints = g.guildPoints + gpGain
+                    )
+                )
+            )
+        }
+        soundEngine.play(SoundEffect.ENHANCE_SUCCESS)
+        showToast("Loncaya $goldAmount G bağışlandı! (+$gpGain GP)", "Donated $goldAmount G to Guild! (+$gpGain GP)")
+        saveActiveProfileNow()
+    }
+
+    fun buyGuildShopItem(itemDefId: String, gpCost: Int) {
+        val p = _uiState.value.activeProfile ?: return
+        val def = catalog.items[itemDefId] ?: return
+        if (!p.social.guild.joined || p.social.guild.guildPoints < gpCost) {
+            showToast("Yetersiz Lonca Puanı ($gpCost GP)!", "Not enough Guild Points ($gpCost GP)!")
+            return
+        }
+        mutateActiveProfile { cur ->
+            cur.copy(
+                inventory = ItemSystem.addItemToInventory(cur.inventory, def, 1),
+                social = cur.social.copy(guild = cur.social.guild.copy(guildPoints = cur.social.guild.guildPoints - gpCost))
+            )
+        }
+        soundEngine.play(SoundEffect.LOOT)
+        showToast("Lonca Dükkanı: ${def.nameTr} alındı!", "Guild Shop: Bought ${def.nameEn}!")
+        saveActiveProfileNow()
+    }
+
+    // --- Auction House (GDD Section 16.2: 2% Listing Fee, 5% Sales Tax, BoP Blocked) ---
+    fun buyAuctionListing(listingId: String) {
+        val p = _uiState.value.activeProfile ?: return
+        val listing = p.social.auctionListings.find { it.id == listingId } ?: return
+        if (listing.isPlayerListing) {
+            // Cancel own listing & return item to bag
+            mutateActiveProfile { cur ->
+                cur.copy(
+                    inventory = cur.inventory + listing.item,
+                    social = cur.social.copy(auctionListings = cur.social.auctionListings.filterNot { it.id == listingId })
+                )
+            }
+            showToast("İlan iptal edildi, eşya çantaya döndü.", "Listing cancelled, item returned to bag.")
+            return
+        }
+        if (p.gold < listing.priceGold) {
+            showToast("Yetersiz altın (${listing.priceGold} G gerekli)!", "Not enough gold (${listing.priceGold} G required)!")
+            return
+        }
+        val def = catalog.items[listing.item.defId] ?: return
+        mutateActiveProfile { cur ->
+            val nextInv = if (def.slot != ItemSlot.NONE) cur.inventory + listing.item else ItemSystem.addItemToInventory(cur.inventory, def, listing.item.quantity)
+            cur.copy(
+                gold = cur.gold - listing.priceGold,
+                inventory = nextInv,
+                social = cur.social.copy(auctionListings = cur.social.auctionListings.filterNot { it.id == listingId })
+            )
+        }
+        soundEngine.play(SoundEffect.LOOT)
+        showToast("Müzayededen alındı: ${def.nameTr}", "Bought from Auction: ${def.nameEn}")
+        saveActiveProfileNow()
+    }
+
+    fun listItemOnAuction(itemUid: String, priceGold: Long, durationHours: Int = 24) {
+        val p = _uiState.value.activeProfile ?: return
+        val inst = p.inventory.find { it.uid == itemUid } ?: return
+        val def = catalog.items[inst.defId] ?: return
+        if (!AuctionHouseRules.canListItem(def, inst)) {
+            showToast("Bağlı (BoP) eşyalar Müzayede Evinde satılamaz!", "Soulbound (BoP) items cannot be listed on Auction House!")
+            return
+        }
+        val safePrice = priceGold.coerceIn(50L, 999_999L)
+        val fee = AuctionHouseRules.listingFee(safePrice)
+        if (p.gold < fee) {
+            showToast("Listeleme ücreti (%2 = $fee G) için yetersiz altın!", "Not enough gold for 2% listing fee ($fee G)!")
+            return
+        }
+        val listing = AuctionListing(
+            id = "ah_${UUID.randomUUID().toString().take(8)}",
+            sellerName = p.name,
+            isPlayerListing = true,
+            item = inst,
+            priceGold = safePrice,
+            durationHours = durationHours
+        )
+        mutateActiveProfile { cur ->
+            cur.copy(
+                gold = cur.gold - fee,
+                inventory = cur.inventory.filterNot { it.uid == itemUid },
+                social = cur.social.copy(auctionListings = listOf(listing) + cur.social.auctionListings)
+            )
+        }
+        soundEngine.play(SoundEffect.LOOT)
+        showToast("${def.nameTr} listelendi (-$fee G %2 ücret)", "Listed ${def.nameEn} (-$fee G 2% fee)")
+        saveActiveProfileNow()
+    }
+
+    fun instantSellMyListing(listingId: String) {
+        val p = _uiState.value.activeProfile ?: return
+        val listing = p.social.auctionListings.find { it.id == listingId && it.isPlayerListing } ?: return
+        val def = catalog.items[listing.item.defId]
+        val netGold = AuctionHouseRules.netProceedsAfterTax(listing.priceGold)
+        val taxGold = listing.priceGold - netGold
+        val saleMail = MailMessage(
+            id = "ah_sale_${UUID.randomUUID().toString().take(8)}",
+            fromName = "Müzayede Evi",
+            subjectTr = "Satış Geliri: ${def?.nameTr ?: listing.item.defId}",
+            subjectEn = "Auction Sold: ${def?.nameEn ?: listing.item.defId}",
+            bodyTr = "${listing.priceGold} G bedelle satıldı. %5 satış vergisi (-$taxGold G) düşüldü. Net gelir ektedir.",
+            bodyEn = "Sold for ${listing.priceGold} G. 5% sales tax (-$taxGold G) deducted. Net proceeds attached.",
+            attachedGold = netGold,
+            claimed = false
+        )
+        mutateActiveProfile { cur ->
+            cur.copy(
+                social = cur.social.copy(
+                    auctionListings = cur.social.auctionListings.filterNot { it.id == listingId },
+                    mail = listOf(saleMail) + cur.social.mail
+                )
+            )
+        }
+        soundEngine.play(SoundEffect.ENHANCE_SUCCESS)
+        showToast("Eşya satıldı! Net +$netGold G Posta kutuna gönderildi.", "Sold! Net +$netGold G sent to Mailbox.")
+        saveActiveProfileNow()
+    }
+
+    // --- Mailbox ---
+    fun claimMail(mailId: String) {
+        val p = _uiState.value.activeProfile ?: return
+        val msg = p.social.mail.find { it.id == mailId && !it.claimed } ?: return
+        mutateActiveProfile { cur ->
+            var nextInv = cur.inventory
+            msg.attachedItemId?.let { id ->
+                catalog.items[id]?.let { def -> nextInv = ItemSystem.addItemToInventory(nextInv, def, 1) }
+            }
+            val nextMail = cur.social.mail.map { if (it.id == mailId) it.copy(claimed = true) else it }
+            cur.copy(
+                gold = cur.gold + msg.attachedGold,
+                diamonds = cur.diamonds + msg.attachedDiamonds,
+                inventory = nextInv,
+                social = cur.social.copy(mail = nextMail)
+            )
+        }
+        soundEngine.play(SoundEffect.LOOT)
+        showToast("Posta ekleri alındı!", "Mail attachments claimed!")
+        saveActiveProfileNow()
+    }
+
+    fun claimAllMail() {
+        val p = _uiState.value.activeProfile ?: return
+        val unclaimed = p.social.mail.filter { !it.claimed }
+        if (unclaimed.isEmpty()) return
+        mutateActiveProfile { cur ->
+            var nextInv = cur.inventory
+            var addG = 0L
+            var addD = 0
+            cur.social.mail.filter { !it.claimed }.forEach { m ->
+                addG += m.attachedGold
+                addD += m.attachedDiamonds
+                m.attachedItemId?.let { id ->
+                    catalog.items[id]?.let { def -> nextInv = ItemSystem.addItemToInventory(nextInv, def, 1) }
+                }
+            }
+            cur.copy(
+                gold = cur.gold + addG,
+                diamonds = cur.diamonds + addD,
+                inventory = nextInv,
+                social = cur.social.copy(mail = cur.social.mail.map { it.copy(claimed = true) })
+            )
+        }
+        soundEngine.play(SoundEffect.LEVEL_UP)
+        showToast("Tüm posta ekleri alındı!", "All mail attachments claimed!")
+        saveActiveProfileNow()
     }
 
     // --- Real-time Controls ---

@@ -47,7 +47,9 @@ object CombatFormulas {
         mountedMount: MountDefinition?,
         catalog: GameCatalog,
         titleBonusPct: Float = 0f,
-        hasAtkUpBuff: Boolean = false
+        hasAtkUpBuff: Boolean = false,
+        guildAtkBonusPct: Float = 0f,
+        guildXpGoldBonusPct: Float = 0f
     ): DerivedStats {
         val base = calculateBaseStats(heroClass, level)
         var str = base.str
@@ -135,13 +137,15 @@ object CombatFormulas {
         if (sovCount >= 6) equipCritDmg += 0.15f
 
         val clampedTitleBonus = titleBonusPct.coerceIn(0f, 0.03f)
+        val clampedGuildAtk = guildAtkBonusPct.coerceIn(0f, 0.08f)
+        val clampedGuildXpGold = guildXpGoldBonusPct.coerceIn(0f, 0.10f)
         val buffAtkMult = if (hasAtkUpBuff) 1.15f else 1.0f
 
         // Exact GDD 5.2 Formulas
         val rawMaxHp = (120 + level * 35 + vit * 10 + equipHp) * (1f + race.hpBonus) * hpSetMult * (1f + clampedTitleBonus)
         val maxMp = 60 + level * 10 + spi * 6 + equipMp
-        val physAtk = (str * 2.0f + agi * 0.5f + weaponDmg + petAtk) * atkSetMult * buffAtkMult * (1f + clampedTitleBonus)
-        val magAtk = (intStat * 2.2f + spi * 0.3f + weaponDmg + petAtk) * atkSetMult * buffAtkMult * (1f + clampedTitleBonus)
+        val physAtk = (str * 2.0f + agi * 0.5f + weaponDmg + petAtk) * atkSetMult * buffAtkMult * (1f + clampedTitleBonus + clampedGuildAtk)
+        val magAtk = (intStat * 2.2f + spi * 0.3f + weaponDmg + petAtk) * atkSetMult * buffAtkMult * (1f + clampedTitleBonus + clampedGuildAtk)
         val defense = (equipArmor + vit * 0.8f + petDef) * defSetMult
         val magicResist = equipMagicRes + spi * 0.5f
 
@@ -169,8 +173,8 @@ object CombatFormulas {
             dodgeChance = dodgeChance,
             moveSpeed = moveSpeed,
             recoveryPerSec = 4f + spi * 0.35f + petRecovery,
-            xpBonus = race.xpBonus + petXp,
-            goldBonus = petGold,
+            xpBonus = race.xpBonus + petXp + clampedGuildXpGold,
+            goldBonus = petGold + clampedGuildXpGold,
             cooldownReduction = cdr,
             gearScore = gearScore
         )

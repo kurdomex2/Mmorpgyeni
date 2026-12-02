@@ -120,4 +120,34 @@ class AethermoorSystemsTest {
         assertEquals(5.0f * 1.85f, mounted.moveSpeed, 0.01f)
         assertEquals(unmounted.physAtk, mounted.physAtk, 0.01f) // Pet ATK always active in both!
     }
+
+    @Test
+    fun auctionHouseRules_enforcesFeesTaxAndBlocksBop() {
+        val bopItem = ItemDefinition("b1", "Relic", "Relic", ItemType.WEAPON, ItemSlot.MAIN_HAND, Rarity.EPIC, levelReq = 1, classes = listOf("ALL"), bind = BindType.BOP)
+        val freeItem = ItemDefinition("f1", "Ore", "Ore", ItemType.MATERIAL, ItemSlot.NONE, Rarity.COMMON, levelReq = 1, classes = listOf("ALL"), bind = BindType.FREE)
+        val boeItem = ItemDefinition("e1", "Sword", "Sword", ItemType.WEAPON, ItemSlot.MAIN_HAND, Rarity.RARE, levelReq = 1, classes = listOf("ALL"), bind = BindType.BOE)
+
+        assertFalse(com.example.aethermoor.social.AuctionHouseRules.canListItem(bopItem, ItemInstance("u1", "b1", 1, bound = false)))
+        assertTrue(com.example.aethermoor.social.AuctionHouseRules.canListItem(freeItem, ItemInstance("u2", "f1", 5, bound = false)))
+        assertFalse(com.example.aethermoor.social.AuctionHouseRules.canListItem(boeItem, ItemInstance("u3", "e1", 1, bound = true)))
+
+        assertEquals(20L, com.example.aethermoor.social.AuctionHouseRules.listingFee(1000L))
+        assertEquals(950L, com.example.aethermoor.social.AuctionHouseRules.netProceedsAfterTax(1000L))
+    }
+
+    @Test
+    fun guildPerks_pvpRules_andCameraBounds_matchGdd() {
+        val maxGuild = com.example.aethermoor.social.GuildState(joined = true, name = "Aether", level = 15)
+        assertEquals(0.10f, maxGuild.xpAndGoldBonusPct, 0.001f)
+        assertEquals(0.08f, maxGuild.atkBonusPct, 0.001f)
+
+        assertEquals(0.60f, com.example.aethermoor.social.PvPBalanceRules.DAMAGE_MULTIPLIER, 0.001f)
+        assertEquals(0.70f, com.example.aethermoor.social.PvPBalanceRules.HEAL_MULTIPLIER, 0.001f)
+        assertEquals(0.50f, com.example.aethermoor.social.PvPBalanceRules.CC_DURATION_MULTIPLIER, 0.001f)
+        assertTrue(com.example.aethermoor.social.PvPBalanceRules.calculateEloDelta(true, 1000) > 0)
+        assertTrue(com.example.aethermoor.social.PvPBalanceRules.calculateEloDelta(false, 1000) < 0)
+
+        assertEquals(0.62f, com.example.aethermoor.social.CameraState(zoom = 0.1f).clampedZoom, 0.001f)
+        assertEquals(1.85f, com.example.aethermoor.social.CameraState(zoom = 5.0f).clampedZoom, 0.001f)
+    }
 }

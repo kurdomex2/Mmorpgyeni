@@ -138,3 +138,24 @@ data class SceneryProp(
     val radius: Float,
     val seed: Int
 )
+
+data class ParticleEntity(
+    var active: Boolean = false,
+    var x: Float = 0f,
+    var y: Float = 0f,
+    var vx: Float = 0f,
+    var vy: Float = 0f,
+    var z: Float = 0f,
+    var vz: Float = 0f,
+    var size: Float = 5f,
+    var colorHex: Long = 0xFFFFD882L,
+    var elapsed: Float = 0f,
+    var duration: Float = 0.45f
+)
+
+data class HeroEmoteBubble(
+    val icon: String,
+    val labelTr: String,
+    val labelEn: String,
+    var remainingSec: Float = 3.0f
+)

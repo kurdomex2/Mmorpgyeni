@@ -16,6 +16,9 @@ import com.example.aethermoor.pets_mounts.PetMountSystem
 import com.example.aethermoor.quests.AutoWalkTarget
 import com.example.aethermoor.quests.QuestEngine
 import com.example.aethermoor.social.AchievementCatalog
+import com.example.aethermoor.social.HeroEmote
+import com.example.aethermoor.social.MailMessage
+import com.example.aethermoor.social.PvPBalanceRules
 import com.example.aethermoor.world.ChunkManager
 import java.util.UUID
 import kotlin.math.*
@@ -39,6 +42,13 @@ data class WorldRenderSnapshot(
     val isMoving: Boolean = false,
     val walkPhase: Float = 0f,
     val attackAnimTimer: Float = 0f,
+    val attackProgress: Float = 0f,
+    val attackDuration: Float = 0.28f,
+    val lastSkillColorHex: Long = 0xFFFFD882L,
+    val lungeX: Float = 0f,
+    val lungeY: Float = 0f,
+    val screenShake: Float = 0f,
+    val dayTimeSec: Float = 0f,
     val comboStep: Int = 0,
     val hp: Int = 200,
     val maxHp: Int = 200,
@@ -58,6 +68,7 @@ data class WorldRenderSnapshot(
     val telegraphs: List<TelegraphZone> = emptyList(),
     val projectiles: List<ProjectileEntity> = emptyList(),
     val vfx: List<VisualEffectEntity> = emptyList(),
+    val particles: List<ParticleEntity> = emptyList(),
     val floatingTexts: List<FloatingCombatText> = emptyList(),
     val sceneryProps: List<SceneryProp> = emptyList(),
     val petX: Float = 78f,
@@ -67,14 +78,21 @@ data class WorldRenderSnapshot(
     val nearbyInteraction: NearbyInteraction? = null,
     val fishingState: FishingMiniGameState = FishingMiniGameState(),
     val dungeonDifficulty: DungeonDifficulty = DungeonDifficulty.NORMAL,
-    val dungeonCleared: Boolean = false
+    val dungeonCleared: Boolean = false,
+    val activeEmote: HeroEmoteBubble? = null,
+    val isPvpArena: Boolean = false,
+    val arenaResultTr: String? = null,
+    val arenaResultEn: String? = null,
+    val worldBossAlive: Boolean = true,
+    val worldBossCooldownSec: Float = 0f
 )
 
 class WorldSimulation(
     private val catalog: GameCatalog,
     private val onSound: (SoundEffect) -> Unit,
     private val onToast: (String, String) -> Unit,
-    private val onProfileMutated: ((CharacterProfile) -> CharacterProfile) -> Unit
+    private val onProfileMutated: ((CharacterProfile) -> CharacterProfile) -> Unit,
+    private val onSystemChat: (String, String) -> Unit = { _, _ -> }
 ) {
     val chunkManager = ChunkManager()
     val inputState = ControlInputState()
@@ -90,6 +108,13 @@ class WorldSimulation(
     private var facingY = 1f
     private var walkPhase = 0f
     private var attackAnimTimer = 0f
+    private var attackDuration = 0.28f
+    private var lastSkillColorHex = 0xFFFFD882L
+    private var lungeX = 0f
+    private var lungeY = 0f
+    private var screenShake = 0f
+    private var dayTimeSec = 35f // starts in warm late-morning daylight
+    private var footstepDustTimer = 0f
     private var comboStep = 0
     private var comboResetTimer = 0f
 
@@ -107,6 +132,11 @@ class WorldSimulation(
     private var petX = 78f
     private var petY = 83f
     private var targetMobUid: String? = null
+    private var activeEmote: HeroEmoteBubble? = null
+    private var arenaResultTr: String? = null
+    private var arenaResultEn: String? = null
+    private var worldBossAlive: Boolean = true
+    private var worldBossCooldownSec: Float = 0f
 
     private val skillCooldowns = mutableMapOf<String, Float>()
     private val playerEffects = mutableListOf<ActiveStatusEffect>()
@@ -117,13 +147,20 @@ class WorldSimulation(
     private val projectiles = mutableListOf<ProjectileEntity>()
     private val vfx = mutableListOf<VisualEffectEntity>()
 
-    // Object-pooled floating combat texts (GDD 18.2)
+    // Object-pooled floating combat texts & particles (GDD 18.2)
     private val textPool = ObjectPool(
         maxSize = 48,
         factory = { FloatingCombatText() },
         reset = { it.active = false; it.elapsed = 0f }
     )
     private val activeTexts = mutableListOf<FloatingCombatText>()
+
+    private val particlePool = ObjectPool(
+        maxSize = 120,
+        factory = { ParticleEntity() },
+        reset = { it.active = false; it.elapsed = 0f }
+    )
+    private val activeParticles = mutableListOf<ParticleEntity>()
 
     private var mountFlight = MountFlightState()
     private var autoWalkTarget: AutoWalkTarget? = null
@@ -141,6 +178,8 @@ class WorldSimulation(
         zone = nextZone
         dungeonDifficulty = difficulty
         dungeonCleared = false
+        arenaResultTr = null
+        arenaResultEn = null
         chunkManager.resetForZone(nextZone.id)
         playerX = if (useSavedPos) profile.posX.coerceIn(8f, nextZone.width - 8f) else nextZone.spawnX
         playerY = if (useSavedPos) profile.posY.coerceIn(8f, nextZone.height - 8f) else nextZone.spawnY
@@ -155,10 +194,13 @@ class WorldSimulation(
         lootDrops.clear()
         activeTexts.forEach { textPool.recycle(it) }
         activeTexts.clear()
+        activeParticles.forEach { particlePool.recycle(it) }
+        activeParticles.clear()
+        screenShake = 0f
 
         if (!nextZone.flightAllowed && mountFlight.isFlying) {
             mountFlight = mountFlight.copy(isFlying = false, altitudeMeters = 0f, isBoosting = false)
-            onToast("Zindanda uçuş kapatıldı!", "Flight disabled inside dungeon!")
+            onToast("Bu alanda uçuş kapalı!", "Flight disabled in this area!")
         }
 
         val stats = computeStats(profile)
@@ -241,8 +283,16 @@ class WorldSimulation(
             mountedMount = activeMount,
             catalog = catalog,
             titleBonusPct = titleBonus,
-            hasAtkUpBuff = hasAtkBuff
+            hasAtkUpBuff = hasAtkBuff,
+            guildAtkBonusPct = profile.social.guild.atkBonusPct,
+            guildXpGoldBonusPct = profile.social.guild.xpAndGoldBonusPct
         )
+    }
+
+    fun triggerEmote(emote: HeroEmote) {
+        activeEmote = HeroEmoteBubble(emote.icon, emote.labelTr, emote.labelEn, remainingSec = 3.2f)
+        spawnParticles(playerX, playerY, 0xFFFFD882L, count = 8, speed = 2.6f, size = 5f)
+        onSound(SoundEffect.LOOT)
     }
 
     fun requestBasicAttack() {
@@ -420,10 +470,12 @@ class WorldSimulation(
             return
         }
         val def = catalog.items[pot.defId] ?: return
-        val healAmt = def.healHp.coerceAtLeast(100)
+        val pvpHealMult = if (zone.id == "colosseum_arena") PvPBalanceRules.HEAL_MULTIPLIER else 1.0f
+        val healAmt = (def.healHp.coerceAtLeast(100) * pvpHealMult).roundToInt()
         hp = (hp + healAmt).coerceAtMost(maxHp)
         onSound(SoundEffect.SPELL)
         spawnText(playerX, playerY - 1.5f, "+$healAmt HP", 0xFF34C77BL, 1.15f)
+        spawnParticles(playerX, playerY, 0xFF34C77BL, count = 10, speed = 2.8f, size = 5f)
         vfx.add(VisualEffectEntity(UUID.randomUUID().toString(), "HEAL", playerX, playerY, 2.2f, 0f, 0xFF34C77BL, 0f, 0.55f))
         onProfileMutated { p ->
             val nextInv = ItemSystem.consumeItemCount(p.inventory, pot.defId, 1) ?: p.inventory
@@ -433,6 +485,7 @@ class WorldSimulation(
 
     fun respawnAtAltar(profile: CharacterProfile) {
         isDead = false
+        val isPvp = zone.id == "colosseum_arena"
         playerX = zone.altarX
         playerY = zone.altarY
         val stats = computeStats(profile)
@@ -440,15 +493,20 @@ class WorldSimulation(
         hp = maxHp
         inCombatTimer = 0f
         playerEffects.clear()
-        // GDD 6.6: Equipment durability drops 5%, NO XP loss!
-        onProfileMutated { p ->
-            val degraded = p.equipment.mapValues { (_, inst) ->
-                val maxDur = catalog.items[inst.defId]?.maxDurability ?: 100
-                if (maxDur > 0) inst.copy(durability = (inst.durability - 5).coerceAtLeast(0)) else inst
+        // GDD 6.6: PvE death reduces durability 5% (0 XP loss). PvP death has ZERO durability loss!
+        if (isPvp) {
+            onProfileMutated { p -> p.copy(posX = playerX, posY = playerY) }
+            onToast("Arena'da dirildin (PvP'de dayanıklılık ve XP kaybı yok)", "Respawned in Arena (0 durability & 0 XP loss in PvP)")
+        } else {
+            onProfileMutated { p ->
+                val degraded = p.equipment.mapValues { (_, inst) ->
+                    val maxDur = catalog.items[inst.defId]?.maxDurability ?: 100
+                    if (maxDur > 0) inst.copy(durability = (inst.durability - 5).coerceAtLeast(0)) else inst
+                }
+                p.copy(equipment = degraded, posX = playerX, posY = playerY)
             }
-            p.copy(equipment = degraded, posX = playerX, posY = playerY)
+            onToast("Aether Sunağında dirildin (-%5 dayanıklılık, XP kaybı yok)", "Respawned at Aether Altar (-5% durability, 0 XP loss)")
         }
-        onToast("Aether Sunağında dirildin (-%5 dayanıklılık, XP kaybı yok)", "Respawned at Aether Altar (-5% durability, 0 XP loss)")
     }
 
     fun respawnHereWithCharm(profile: CharacterProfile) {
@@ -475,7 +533,26 @@ class WorldSimulation(
         if (hp > maxHp) hp = maxHp
         maxResource = if (profile.heroClass.resourceType == ResourceType.MANA) stats.maxMp.toFloat() else 100f
 
-        // Cooldowns & Timers
+        // Cooldowns, Day/Night & Visual Timers
+        dayTimeSec = (dayTimeSec + dt) % 240f // 4-minute atmospheric day/dusk/night cycle
+        if (screenShake > 0f) screenShake = (screenShake - dt * 3.8f).coerceAtLeast(0f)
+        lungeX *= (1f - (dt * 12f).coerceAtMost(0.95f))
+        lungeY *= (1f - (dt * 12f).coerceAtMost(0.95f))
+        if (worldBossCooldownSec > 0f) {
+            worldBossCooldownSec = (worldBossCooldownSec - dt).coerceAtLeast(0f)
+            if (worldBossCooldownSec <= 0f) {
+                worldBossAlive = true
+                onSystemChat(
+                    "Dünya Bossu Ignisrex Kızıl Kanyon'da yeniden belirdi!",
+                    "World Boss Ignisrex has respawned in Crimson Canyon!"
+                )
+            }
+        }
+        activeEmote?.let { em ->
+            em.remainingSec -= dt
+            if (em.remainingSec <= 0f) activeEmote = null
+        }
+
         if (gcdTimer > 0f) gcdTimer = (gcdTimer - dt).coerceAtLeast(0f)
         if (dodgeCooldown > 0f) dodgeCooldown = (dodgeCooldown - dt).coerceAtLeast(0f)
         if (dodgeTimer > 0f) dodgeTimer = (dodgeTimer - dt).coerceAtLeast(0f)
@@ -608,7 +685,16 @@ class WorldSimulation(
                 }
             }
         }
-        if (isMoving) walkPhase += dt * (if (mountFlight.isMounted) 12f else 9f)
+        if (isMoving) {
+            walkPhase += dt * (if (mountFlight.isMounted) 12f else 9f)
+            if (!mountFlight.isFlying) {
+                footstepDustTimer -= dt
+                if (footstepDustTimer <= 0f) {
+                    footstepDustTimer = if (mountFlight.isMounted) 0.14f else 0.24f
+                    spawnParticles(playerX, playerY + 0.15f, 0xFFD7CCC8L, count = 2, speed = 1.2f, size = 3.5f, duration = 0.36f)
+                }
+            }
+        }
 
         // Exploration reach checks
         checkExplorePoints(profile)
@@ -667,9 +753,23 @@ class WorldSimulation(
         updateMobsAi(dt, profile, stats)
         updateTelegraphs(dt, stats)
 
-        // Update VFX & Floating Texts
+        // Update VFX, Particles & Floating Texts
         vfx.forEach { it.elapsed += dt }
         vfx.removeAll { it.elapsed >= it.duration }
+
+        val pIter = activeParticles.iterator()
+        while (pIter.hasNext()) {
+            val pt = pIter.next()
+            pt.elapsed += dt
+            pt.x += pt.vx * dt
+            pt.y += pt.vy * dt
+            pt.z = (pt.z + pt.vz * dt).coerceAtLeast(0f)
+            pt.vz -= 12f * dt
+            if (pt.elapsed >= pt.duration) {
+                pIter.remove()
+                particlePool.recycle(pt)
+            }
+        }
 
         val textIter = activeTexts.iterator()
         while (textIter.hasNext()) {
@@ -684,7 +784,10 @@ class WorldSimulation(
 
         // Chunk Streaming (5x5 active chunks around player)
         chunkManager.updateActiveChunks(zone, playerX, playerY)
-        val visibleProps = chunkManager.visibleProps(playerX, playerY, 26f, 18f, highLod)
+        val visibleProps = chunkManager.visibleProps(playerX, playerY, 34f, 24f, highLod)
+        val normAttackProgress = if (attackAnimTimer > 0f && attackDuration > 0f) {
+            (1f - (attackAnimTimer / attackDuration)).coerceIn(0f, 1f)
+        } else 0f
 
         return WorldRenderSnapshot(
             frameTick = frameTick,
@@ -697,6 +800,13 @@ class WorldSimulation(
             isMoving = isMoving,
             walkPhase = walkPhase,
             attackAnimTimer = attackAnimTimer,
+            attackProgress = normAttackProgress,
+            attackDuration = attackDuration,
+            lastSkillColorHex = lastSkillColorHex,
+            lungeX = lungeX,
+            lungeY = lungeY,
+            screenShake = screenShake,
+            dayTimeSec = dayTimeSec,
             comboStep = comboStep,
             hp = hp,
             maxHp = maxHp,
@@ -716,6 +826,7 @@ class WorldSimulation(
             telegraphs = telegraphs.map { it.copy() },
             projectiles = projectiles.map { it.copy() },
             vfx = vfx.map { it.copy() },
+            particles = activeParticles.map { it.copy() },
             floatingTexts = activeTexts.map { it.copy() },
             sceneryProps = visibleProps,
             petX = petX,
@@ -725,7 +836,13 @@ class WorldSimulation(
             nearbyInteraction = findNearbyInteraction(),
             fishingState = fishingState,
             dungeonDifficulty = dungeonDifficulty,
-            dungeonCleared = dungeonCleared
+            dungeonCleared = dungeonCleared,
+            activeEmote = activeEmote?.copy(),
+            isPvpArena = zone.id == "colosseum_arena",
+            arenaResultTr = arenaResultTr,
+            arenaResultEn = arenaResultEn,
+            worldBossAlive = worldBossAlive,
+            worldBossCooldownSec = worldBossCooldownSec
         )
     }
 
@@ -743,6 +860,7 @@ class WorldSimulation(
             dodgeDirY = facingY
         }
         vfx.add(VisualEffectEntity(UUID.randomUUID().toString(), "DODGE_TRAIL", playerX, playerY, 1.5f, atan2(dodgeDirY, dodgeDirX), 0xFF3CE5E0L, 0f, 0.35f))
+        spawnParticles(playerX, playerY, 0xFF3CE5E0L, count = 8, speed = 3.2f, size = 4.5f, duration = 0.32f)
         onSound(SoundEffect.SLASH)
     }
 
@@ -751,7 +869,14 @@ class WorldSimulation(
         val target = resolveCombatTarget(profile.heroClass.baseAttackRange + 2.5f)
         comboStep = (comboStep % 3) + 1
         comboResetTimer = 1.6f
-        attackAnimTimer = 0.28f
+        attackDuration = if (comboStep == 3) 0.34f else 0.28f
+        attackAnimTimer = attackDuration
+        lastSkillColorHex = when {
+            comboStep == 3 -> 0xFFFFD882L
+            profile.heroClass.isMagic -> 0xFF3CE5E0L
+            profile.heroClass == HeroClass.SHADE -> 0xFFCE93D8L
+            else -> 0xFFFFFFFFL
+        }
         gcdTimer = 0.42f
         inCombatTimer = 5.0f
 
@@ -762,6 +887,10 @@ class WorldSimulation(
             facingX = dx / d
             facingY = dy / d
         }
+        // Forward combat lunge feel
+        val lungeForce = if (profile.heroClass.isRanged) -0.18f else if (comboStep == 3) 0.65f else 0.38f
+        lungeX = facingX * lungeForce
+        lungeY = facingY * lungeForce
 
         // Generate class resource on hit
         if (profile.heroClass.resourceType == ResourceType.FURY ||
@@ -778,7 +907,10 @@ class WorldSimulation(
         }
         val atkPower = if (profile.heroClass.isMagic) stats.magAtk else stats.physAtk
         val angle = atan2(facingY, facingX)
-        vfx.add(VisualEffectEntity(UUID.randomUUID().toString(), "SLASH", playerX + facingX * 1.4f, playerY + facingY * 1.4f, 2.3f, angle, if (comboStep == 3) 0xFFFFD882L else 0xFFFFFFFFL, 0f, 0.26f))
+        vfx.add(VisualEffectEntity(UUID.randomUUID().toString(), "SLASH", playerX + facingX * 1.4f, playerY + facingY * 1.4f, if (comboStep == 3) 2.75f else 2.25f, angle, lastSkillColorHex, 0f, if (comboStep == 3) 0.30f else 0.24f))
+        if (comboStep == 3) {
+            spawnParticles(playerX + facingX * 1.2f, playerY + facingY * 1.2f, lastSkillColorHex, count = 7, speed = 3.6f, size = 4.5f, duration = 0.34f)
+        }
         onSound(SoundEffect.SLASH)
 
         if (target == null || dist(playerX, playerY, target.x, target.y) > profile.heroClass.baseAttackRange + 1.2f) {
@@ -837,14 +969,22 @@ class WorldSimulation(
         resource = (resource - skill.cost + skill.gain).coerceIn(0f, maxResource)
         skillCooldowns[skill.id] = effectiveCd
         gcdTimer = 0.5f // GDD 6.3: 0.5s GCD
-        attackAnimTimer = 0.35f
+        attackDuration = 0.38f
+        attackAnimTimer = attackDuration
+        lastSkillColorHex = skill.colorHex
+        comboStep = 3
+        lungeX = facingX * (if (profile.heroClass.isRanged) -0.15f else 0.55f)
+        lungeY = facingY * (if (profile.heroClass.isRanged) -0.15f else 0.55f)
+        if (skill.slotIndex == 6) screenShake = max(screenShake, 0.65f) // Ultimate impact shake
         inCombatTimer = 5.5f
         onSound(SoundEffect.SPELL)
+        spawnParticles(playerX, playerY, skill.colorHex, count = if (skill.slotIndex == 6) 16 else 9, speed = 4.2f, size = 5.5f, duration = 0.45f)
 
         // Pure Buff / Self-Heal skills
+        val pvpHealMult = if (zone.id == "colosseum_arena") PvPBalanceRules.HEAL_MULTIPLIER else 1.0f
         if (skill.statKind == "BUFF" || skill.statKind == "HEAL") {
             if (skill.statKind == "HEAL") {
-                val heal = (stats.maxHp * skill.scale * lvScaleBonus).roundToInt().coerceAtLeast(30)
+                val heal = (stats.maxHp * skill.scale * lvScaleBonus * pvpHealMult).roundToInt().coerceAtLeast(25)
                 hp = (hp + heal).coerceAtMost(maxHp)
                 spawnText(playerX, playerY - 1.6f, "+$heal", 0xFF69F0AEL, 1.25f)
             }
@@ -942,8 +1082,12 @@ class WorldSimulation(
             return
         }
 
+        // Apply GDD 13.1 PvP Arena Damage Multiplier (x0.60)
+        val isPvp = zone.id == "colosseum_arena"
+        val adjustedDmg = if (isPvp) (rawDmg * PvPBalanceRules.DAMAGE_MULTIPLIER).roundToInt().coerceAtLeast(1) else rawDmg
+
         // Boss Phase 2 crystal shield absorbs damage first
-        var remainingDmg = rawDmg
+        var remainingDmg = adjustedDmg
         if (mob.bossShieldHp > 0) {
             val absorbed = min(mob.bossShieldHp, remainingDmg)
             mob.bossShieldHp -= absorbed
@@ -955,11 +1099,23 @@ class WorldSimulation(
         mob.hitFlashTimer = 0.16f
         if (mob.state == MobAiState.IDLE) mob.state = MobAiState.CHASE
 
+        // Impact sparks & screen shake on Crit!
+        spawnParticles(
+            x = mob.x,
+            y = mob.y,
+            colorHex = if (isCrit) 0xFFFFD84AL else lastSkillColorHex,
+            count = if (isCrit) 12 else 5,
+            speed = if (isCrit) 4.8f else 3.0f,
+            size = if (isCrit) 6f else 4f,
+            duration = if (isCrit) 0.45f else 0.30f
+        )
+        if (isCrit) screenShake = max(screenShake, 0.48f)
+
         val label = when {
-            isCrit && isBlock -> "CRIT! $rawDmg (BLK)"
-            isCrit -> "CRIT! $rawDmg"
-            isBlock -> "BLOCK $rawDmg"
-            else -> "$rawDmg"
+            isCrit && isBlock -> "CRIT! $adjustedDmg (BLK)"
+            isCrit -> "CRIT! $adjustedDmg"
+            isBlock -> "BLOCK $adjustedDmg"
+            else -> "$adjustedDmg"
         }
         val color = when {
             isCrit -> 0xFFFFD84AL
@@ -969,8 +1125,9 @@ class WorldSimulation(
         spawnText(mob.x + (Random.nextFloat() - 0.5f), mob.y - 1.5f, label, color, if (isCrit) 1.38f else 1.05f)
         if (isCrit) onSound(SoundEffect.CRIT) else if (isBlock) onSound(SoundEffect.BLOCK)
 
-        // Apply CC with GDD 6.4 Diminishing Returns (50% reduction -> 3rd hit 5s immunity)
+        // Apply CC with GDD 6.4 Diminishing Returns + GDD 13.1 PvP 50% CC reduction
         if (effect != StatusEffectType.NONE && effectDur > 0f) {
+            val pvpCcMult = if (isPvp && effect.isCc) PvPBalanceRules.CC_DURATION_MULTIPLIER else 1.0f
             if (effect.isCc) {
                 if (mob.ccImmuneTimer <= 0f) {
                     val durMult = when (mob.ccDimCount) {
@@ -979,7 +1136,7 @@ class WorldSimulation(
                         else -> 0f
                     }
                     if (durMult > 0f) {
-                        applyStatus(mob.statusEffects, effect, effectDur * durMult)
+                        applyStatus(mob.statusEffects, effect, effectDur * durMult * pvpCcMult)
                         mob.ccDimCount++
                     } else {
                         mob.ccImmuneTimer = 5.0f
@@ -1040,8 +1197,66 @@ class WorldSimulation(
 
         if (mob.defId == "boss_vaelor") {
             dungeonCleared = true
+            screenShake = 0.8f
+            spawnParticles(mob.x, mob.y, 0xFF00E5FFL, count = 24, speed = 5.5f, size = 7f, duration = 0.7f)
             onSound(SoundEffect.LEVEL_UP)
             onToast("Zindan Temizlendi! Vaelor yenildi!", "Dungeon Cleared! Vaelor defeated!")
+            onSystemChat("Vaelor Zindanı başarıyla temizlendi!", "Crystal Cave cleared — Vaelor defeated!")
+        }
+
+        if (mob.defId == "wb_ignisrex") {
+            worldBossAlive = false
+            worldBossCooldownSec = mob.respawnSec
+            screenShake = 0.9f
+            spawnParticles(mob.x, mob.y, 0xFFFF7043L, count = 28, speed = 6.0f, size = 7.5f, duration = 0.8f)
+            onSound(SoundEffect.LEVEL_UP)
+            onToast("DÜNYA BOSSU IGNISREX YENİLDİ! Ödüller Posta kutuna gönderildi!", "WORLD BOSS IGNISREX DEFEATED! Rewards sent to Mailbox!")
+            onSystemChat(
+                "${profile.name} Dünya Bossu Alev Ejderi Ignisrex'i devirdi! Ödül Postaya gönderildi.",
+                "${profile.name} defeated World Boss Ignisrex! Reward delivered via Mail."
+            )
+            val wbMail = MailMessage(
+                id = "wb_${UUID.randomUUID().toString().take(8)}",
+                fromName = "Aethermoor Avcı Loncası",
+                subjectTr = "Dünya Bossu Ödülü: Ignisrex",
+                subjectEn = "World Boss Reward: Ignisrex",
+                bodyTr = "Kızıl Kanyon'da Alev Ejderi Ignisrex'i devirdiğin için ganimet payın ektedir!",
+                bodyEn = "Your spoils for defeating World Boss Ignisrex in Crimson Canyon!",
+                attachedGold = 600L,
+                attachedDiamonds = 20,
+                attachedItemId = "mat_enhance_stone",
+                claimed = false
+            )
+            onProfileMutated { p ->
+                p.copy(social = p.social.copy(mail = listOf(wbMail) + p.social.mail))
+            }
+        }
+
+        if (mob.defId == "arena_rival_champion") {
+            val eloGain = PvPBalanceRules.calculateEloDelta(won = true, currentElo = profile.social.arena.elo)
+            val apGain = 80
+            arenaResultTr = "ZAFER! +$eloGain ELO • +$apGain Arena Puanı"
+            arenaResultEn = "VICTORY! +$eloGain ELO • +$apGain Arena Points"
+            screenShake = 0.7f
+            spawnParticles(mob.x, mob.y, 0xFFFFD882L, count = 22, speed = 5.2f, size = 6.5f, duration = 0.7f)
+            onSound(SoundEffect.LEVEL_UP)
+            onToast(arenaResultTr!!, arenaResultEn!!)
+            onSystemChat(
+                "${profile.name} 1v1 Kolezyum Arenası'nda Zafer kazandı! (+$eloGain ELO)",
+                "${profile.name} won a 1v1 Colosseum Arena match! (+$eloGain ELO)"
+            )
+            onProfileMutated { p ->
+                val ar = p.social.arena
+                p.copy(
+                    social = p.social.copy(
+                        arena = ar.copy(
+                            elo = (ar.elo + eloGain).coerceAtLeast(600),
+                            wins = ar.wins + 1,
+                            arenaPoints = ar.arenaPoints + apGain
+                        )
+                    )
+                )
+            }
         }
 
         // XP with GDD 7.3 Level Diff & Rest XP Pool (+50%)
@@ -1067,6 +1282,7 @@ class WorldSimulation(
             if (leveled) {
                 onSound(SoundEffect.LEVEL_UP)
                 spawnText(playerX, playerY - 2.4f, "LEVEL $curLv!", 0xFFFFD84AL, 1.55f)
+                spawnParticles(playerX, playerY, 0xFFFFD882L, count = 20, speed = 4.6f, size = 6f, duration = 0.7f)
                 vfx.add(VisualEffectEntity(UUID.randomUUID().toString(), "LEVEL_UP", playerX, playerY, 4.5f, 0f, 0xFFFFD882L, 0f, 0.9f))
                 onToast("Seviye Atladın: Seviye $curLv (+1 Beceri Puanı)", "Level Up: Level $curLv (+1 Skill Point)")
             } else {
@@ -1259,6 +1475,8 @@ class WorldSimulation(
             tg.elapsed += dt
             if (tg.elapsed >= tg.duration) {
                 vfx.add(VisualEffectEntity(UUID.randomUUID().toString(), "AOE_RING", tg.x, tg.y, tg.radius, 0f, 0xFFFF3D57L, 0f, 0.42f))
+                screenShake = max(screenShake, 0.55f)
+                spawnParticles(tg.x, tg.y, 0xFFFF5252L, count = 14, speed = 4.6f, size = 5.5f, duration = 0.42f)
                 if (!isDead && dodgeTimer <= 0f && dist(playerX, playerY, tg.x, tg.y) <= tg.radius) {
                     val res = CombatFormulas.calculateDamage(
                         attackPower = tg.damage,
@@ -1310,10 +1528,13 @@ class WorldSimulation(
             spawnText(playerX, playerY - 1.5f, "DODGE", 0xFF80DEEA, 1.0f)
             return
         }
-        hp = (hp - res.finalDamage).coerceAtLeast(0)
-        val txt = if (res.isBlocked) "BLOCK -${res.finalDamage}" else "-${res.finalDamage}"
+        val pvpMult = if (zone.id == "colosseum_arena") PvPBalanceRules.DAMAGE_MULTIPLIER else 1.0f
+        val finalDmg = (res.finalDamage * pvpMult).roundToInt().coerceAtLeast(1)
+        hp = (hp - finalDmg).coerceAtLeast(0)
+        val txt = if (res.isBlocked) "BLOCK -$finalDmg" else "-$finalDmg"
         val col = if (res.isBlocked) 0xFF4BA3FFL else 0xFFFF4B5CL
         if (res.isBlocked) onSound(SoundEffect.BLOCK)
+        spawnParticles(playerX, playerY, col, count = 6, speed = 3.2f, size = 4f, duration = 0.3f)
         spawnText(playerX, playerY - 1.6f, txt, col, if (res.isBlocked) 1.15f else 1.05f)
         if (hp <= 0) handlePlayerDeath()
     }
@@ -1323,6 +1544,22 @@ class WorldSimulation(
         autoWalkTarget = null
         mountFlight = mountFlight.copy(isMounted = false, isFlying = false, altitudeMeters = 0f, isSummoning = false)
         onSound(SoundEffect.ENHANCE_FAIL)
+        if (zone.id == "colosseum_arena") {
+            onProfileMutated { p ->
+                val ar = p.social.arena
+                val delta = PvPBalanceRules.calculateEloDelta(won = false, currentElo = ar.elo)
+                arenaResultTr = "YENİLGİ ($delta ELO) • Dayanıklılık kaybı yok"
+                arenaResultEn = "DEFEAT ($delta ELO) • No durability loss"
+                p.copy(
+                    social = p.social.copy(
+                        arena = ar.copy(
+                            elo = (ar.elo + delta).coerceAtLeast(600),
+                            losses = ar.losses + 1
+                        )
+                    )
+                )
+            }
+        }
     }
 
     private fun updateStatusEffects(list: MutableList<ActiveStatusEffect>, dt: Float, onDotDamage: (Int) -> Unit) {
@@ -1409,6 +1646,35 @@ class WorldSimulation(
         ft.elapsed = 0f
         ft.duration = 0.95f
         activeTexts.add(ft)
+    }
+
+    private fun spawnParticles(
+        x: Float,
+        y: Float,
+        colorHex: Long,
+        count: Int,
+        speed: Float = 3.5f,
+        size: Float = 4.5f,
+        duration: Float = 0.42f
+    ) {
+        repeat(count) {
+            if (activeParticles.size >= 110) return@repeat
+            val pt = particlePool.obtain()
+            val ang = Random.nextFloat() * 2f * PI.toFloat()
+            val spd = speed * (0.45f + Random.nextFloat() * 0.75f)
+            pt.active = true
+            pt.x = x
+            pt.y = y
+            pt.vx = cos(ang) * spd
+            pt.vy = sin(ang) * spd
+            pt.z = 0.4f + Random.nextFloat() * 0.6f
+            pt.vz = 2.8f + Random.nextFloat() * 3.2f
+            pt.size = size * (0.7f + Random.nextFloat() * 0.55f)
+            pt.colorHex = colorHex
+            pt.elapsed = 0f
+            pt.duration = duration * (0.75f + Random.nextFloat() * 0.4f)
+            activeParticles.add(pt)
+        }
     }
 
     private fun dist(x1: Float, y1: Float, x2: Float, y2: Float): Float = hypot(x2 - x1, y2 - y1)
