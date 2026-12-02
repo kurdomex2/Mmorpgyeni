@@ -1,0 +1,186 @@
+{
+  "zones": [
+    {
+      "id": "solhaven",
+      "name_tr": "Solhaven Başlangıç Vadisi",
+      "name_en": "Solhaven Starting Valley",
+      "level_range": "1-10",
+      "faction": "SOLARI",
+      "is_dungeon": false,
+      "flight_allowed": true,
+      "width": 160,
+      "height": 160,
+      "spawn_x": 80,
+      "spawn_y": 82,
+      "altar_x": 80,
+      "altar_y": 74,
+      "ground_primary": "#588C43",
+      "ground_secondary": "#6CA651",
+      "water_color": "#2A85A8",
+      "ambient_tint": "#FFE5A8",
+      "npcs": [
+        { "id": "npc_aurelis_captain", "name_tr": "Yüzbaşı Kael", "name_en": "Captain Kael", "role": "QUEST", "x": 76, "y": 78, "dialog_tr": "Velmora'ya hoş geldin gezgin! Aether Çekirdeği çatladı ve sınırlarımız tehdit altında. Kılıcını bile!", "dialog_en": "Welcome to Velmora, traveler! The Aether Core has fractured and our borders face danger. Ready your steel!" },
+        { "id": "npc_artisan_lyra", "name_tr": "Zanaatkar Lyra", "name_en": "Artisan Lyra", "role": "SHOP_CRAFT", "x": 86, "y": 78, "dialog_tr": "Ekipmanını güçlendirebilir, cevherlerinden silah dövebilir ya da yıpranan zırhını onarabilirim.", "dialog_en": "I can enhance your gear, forge weapons from ore, or repair worn armor." },
+        { "id": "npc_stable_master", "name_tr": "Binek Ustası Orin", "name_en": "Stable Master Orin", "role": "MOUNT", "x": 80, "y": 90, "dialog_tr": "Velmora geniştir! Kara bineğin hızını artırır, uçan grifonunla gökyüzündeki adalara çıkabilirsin.", "dialog_en": "Velmora is vast! Ground mounts boost your speed, and flying griffins carry you to floating sky islands." }
+      ],
+      "spawns": [
+        { "mob_id": "mob_sand_wolf", "x": 54, "y": 65, "count": 4, "radius": 14 },
+        { "mob_id": "mob_sand_wolf", "x": 108, "y": 64, "count": 4, "radius": 14 },
+        { "mob_id": "mob_sun_beetle", "x": 55, "y": 112, "count": 4, "radius": 15 },
+        { "mob_id": "mob_sun_beetle", "x": 112, "y": 114, "count": 4, "radius": 15 }
+      ],
+      "nodes": [
+        { "id": "node_sol_fish_1", "kind": "FISH", "x": 98, "y": 88, "item_id": "mat_silver_fish" },
+        { "id": "node_sol_fish_2", "kind": "FISH", "x": 104, "y": 95, "item_id": "mat_silver_fish" },
+        { "id": "node_sol_ore_1", "kind": "ORE", "x": 64, "y": 92, "item_id": "mat_iron_ore" },
+        { "id": "node_sol_ore_2", "kind": "ORE", "x": 68, "y": 102, "item_id": "mat_iron_ore" },
+        { "id": "node_sol_herb_1", "kind": "HERB", "x": 88, "y": 66, "item_id": "mat_sun_herb" },
+        { "id": "node_sol_herb_2", "kind": "HERB", "x": 70, "y": 64, "item_id": "mat_sun_herb" },
+        { "id": "node_sol_chest_sky", "kind": "SKY_CHEST", "x": 92, "y": 54, "item_id": "mat_enhance_stone" }
+      ],
+      "portals": [
+        { "id": "p_to_crystal", "target_zone": "crystal_lakes", "label_tr": "Kristal Göller", "label_en": "Crystal Lakes", "x": 80, "y": 46 },
+        { "id": "p_to_lunareach", "target_zone": "lunareach", "label_tr": "Lunareach Ormanı", "label_en": "Lunareach Forest", "x": 42, "y": 82 }
+      ]
+    },
+    {
+      "id": "lunareach",
+      "name_tr": "Lunareach Başlangıç Ormanı",
+      "name_en": "Lunareach Starting Forest",
+      "level_range": "1-10",
+      "faction": "LUNARI",
+      "is_dungeon": false,
+      "flight_allowed": true,
+      "width": 160,
+      "height": 160,
+      "spawn_x": 80,
+      "spawn_y": 82,
+      "altar_x": 80,
+      "altar_y": 72,
+      "ground_primary": "#2E544C",
+      "ground_secondary": "#3B6B60",
+      "water_color": "#265578",
+      "ambient_tint": "#B8A9FF",
+      "npcs": [
+        { "id": "npc_luna_warden", "name_tr": "Ay Gözcüsü Selene", "name_en": "Moonwarden Selene", "role": "QUEST", "x": 76, "y": 78, "dialog_tr": "Gümüş ormanlar seni selamlar. Gölge Geyikleri ve Yosun Örümcekleri Aether sızıntısıyla hırçınlaştı.", "dialog_en": "The silver woods greet you. Shadow Stags and Mossfang Spiders have grown fierce from the Aether rift." },
+        { "id": "npc_artisan_lyra", "name_tr": "Noctwyn Demircisi", "name_en": "Noctwyn Smith", "role": "SHOP_CRAFT", "x": 86, "y": 78, "dialog_tr": "Ay çeliği ile dövülen her kılıç karanlığı yarar. Alışveriş veya güçlendirme ister misin?", "dialog_en": "Every blade forged in moonsteel pierces the dark. Need supplies or enhancement?" }
+      ],
+      "spawns": [
+        { "mob_id": "mob_shadow_stag", "x": 54, "y": 64, "count": 4, "radius": 14 },
+        { "mob_id": "mob_shadow_stag", "x": 108, "y": 68, "count": 4, "radius": 14 },
+        { "mob_id": "mob_moss_spider", "x": 58, "y": 112, "count": 4, "radius": 15 },
+        { "mob_id": "mob_moss_spider", "x": 108, "y": 112, "count": 4, "radius": 15 }
+      ],
+      "nodes": [
+        { "id": "node_lun_herb_1", "kind": "HERB", "x": 88, "y": 66, "item_id": "mat_sun_herb" },
+        { "id": "node_lun_ore_1", "kind": "ORE", "x": 66, "y": 94, "item_id": "mat_iron_ore" },
+        { "id": "node_lun_fish_1", "kind": "FISH", "x": 98, "y": 92, "item_id": "mat_silver_fish" }
+      ],
+      "portals": [
+        { "id": "p_to_solhaven", "target_zone": "solhaven", "label_tr": "Solhaven Vadisi", "label_en": "Solhaven Valley", "x": 118, "y": 82 },
+        { "id": "p_to_crystal_2", "target_zone": "crystal_lakes", "label_tr": "Kristal Göller", "label_en": "Crystal Lakes", "x": 80, "y": 46 }
+      ]
+    },
+    {
+      "id": "crystal_lakes",
+      "name_tr": "Kristal Göller",
+      "name_en": "Crystal Lakes",
+      "level_range": "10-20",
+      "faction": "NEUTRAL",
+      "is_dungeon": false,
+      "flight_allowed": true,
+      "width": 160,
+      "height": 160,
+      "spawn_x": 80,
+      "spawn_y": 90,
+      "altar_x": 80,
+      "altar_y": 82,
+      "ground_primary": "#3F7D6A",
+      "ground_secondary": "#50967E",
+      "water_color": "#1E9BC4",
+      "ambient_tint": "#99F3FF",
+      "npcs": [
+        { "id": "npc_lake_sage", "name_tr": "Göl Bilgesi Mirel", "name_en": "Lake Sage Mirel", "role": "QUEST", "x": 76, "y": 86, "dialog_tr": "Kristal Mağara'nın derinliklerinde Hükümdar Vaelor uyandı. Zindana girmeden ekipmanını güçlendir!", "dialog_en": "Deep inside Crystal Cave, Sovereign Vaelor has awakened. Enhance your gear before entering the dungeon!" }
+      ],
+      "spawns": [
+        { "mob_id": "mob_lake_turtle", "x": 54, "y": 72, "count": 4, "radius": 14 },
+        { "mob_id": "mob_lake_turtle", "x": 108, "y": 74, "count": 4, "radius": 14 },
+        { "mob_id": "mob_crystal_bat", "x": 80, "y": 54, "count": 5, "radius": 14 }
+      ],
+      "nodes": [
+        { "id": "node_lake_fish_1", "kind": "FISH", "x": 92, "y": 96, "item_id": "mat_silver_fish" },
+        { "id": "node_lake_fish_2", "kind": "FISH", "x": 66, "y": 98, "item_id": "mat_silver_fish" },
+        { "id": "node_lake_ore_1", "kind": "ORE", "x": 62, "y": 62, "item_id": "mat_crystal_shard" },
+        { "id": "node_lake_chest_sky", "kind": "SKY_CHEST", "x": 104, "y": 56, "item_id": "mat_protect_talisman" }
+      ],
+      "portals": [
+        { "id": "p_to_dungeon", "target_zone": "crystal_cave", "label_tr": "Zindan: Kristal Mağara", "label_en": "Dungeon: Crystal Cave", "x": 80, "y": 42 },
+        { "id": "p_to_sky", "target_zone": "sky_islands", "label_tr": "Uçan Adalar", "label_en": "Sky Islands", "x": 116, "y": 62 },
+        { "id": "p_back_sol", "target_zone": "solhaven", "label_tr": "Solhaven Vadisi", "label_en": "Solhaven Valley", "x": 80, "y": 116 }
+      ]
+    },
+    {
+      "id": "sky_islands",
+      "name_tr": "Uçan Adalar",
+      "name_en": "Floating Sky Islands",
+      "level_range": "20-40",
+      "faction": "NEUTRAL",
+      "is_dungeon": false,
+      "flight_allowed": true,
+      "width": 160,
+      "height": 160,
+      "spawn_x": 80,
+      "spawn_y": 86,
+      "altar_x": 80,
+      "altar_y": 78,
+      "ground_primary": "#4A7A8C",
+      "ground_secondary": "#5E96A8",
+      "water_color": "#4DD0E1",
+      "ambient_tint": "#D4F7FF",
+      "npcs": [
+        { "id": "npc_sky_navigator", "name_tr": "Gök Kaptanı Zephyr", "name_en": "Sky Captain Zephyr", "role": "QUEST", "x": 76, "y": 82, "dialog_tr": "Uçan bineğini çağır ve Yüksel butonuna bas! Gökyüzündeki kristal sandıkları keşfet.", "dialog_en": "Summon your flying mount and press Ascend! Discover hidden sky chests among the floating spires." }
+      ],
+      "spawns": [
+        { "mob_id": "mob_sky_wyvern", "x": 58, "y": 64, "count": 4, "radius": 15 },
+        { "mob_id": "mob_sky_wyvern", "x": 106, "y": 66, "count": 4, "radius": 15 }
+      ],
+      "nodes": [
+        { "id": "node_sky_chest_1", "kind": "SKY_CHEST", "x": 80, "y": 48, "item_id": "gem_atk_t1" },
+        { "id": "node_sky_ore_1", "kind": "ORE", "x": 64, "y": 90, "item_id": "mat_crystal_shard" }
+      ],
+      "portals": [
+        { "id": "p_sky_to_lakes", "target_zone": "crystal_lakes", "label_tr": "Kristal Göller", "label_en": "Crystal Lakes", "x": 80, "y": 112 }
+      ]
+    },
+    {
+      "id": "crystal_cave",
+      "name_tr": "Zindan: Kristal Mağara",
+      "name_en": "Dungeon: Crystal Cave",
+      "level_range": "10-15",
+      "faction": "NEUTRAL",
+      "is_dungeon": true,
+      "flight_allowed": false,
+      "width": 140,
+      "height": 140,
+      "spawn_x": 70,
+      "spawn_y": 108,
+      "altar_x": 70,
+      "altar_y": 108,
+      "ground_primary": "#262244",
+      "ground_secondary": "#342E5E",
+      "water_color": "#4527A0",
+      "ambient_tint": "#B388FF",
+      "npcs": [],
+      "spawns": [
+        { "mob_id": "boss_crystal_warden", "x": 56, "y": 86, "count": 1, "radius": 2 },
+        { "mob_id": "boss_crystal_warden", "x": 84, "y": 86, "count": 1, "radius": 2 },
+        { "mob_id": "boss_crystal_warden", "x": 70, "y": 68, "count": 1, "radius": 2 },
+        { "mob_id": "boss_vaelor", "x": 70, "y": 46, "count": 1, "radius": 2 }
+      ],
+      "nodes": [],
+      "portals": [
+        { "id": "p_exit_dungeon", "target_zone": "crystal_lakes", "label_tr": "Zindandan Çık", "label_en": "Leave Dungeon", "x": 70, "y": 118 }
+      ]
+    }
+  ]
+}

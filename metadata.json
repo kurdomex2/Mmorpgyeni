@@ -1,0 +1,6 @@
+{
+  "name": "Aethermoor",
+  "description": "Open-world landscape fantasy MMORPG with manual real-time combat, 6 classes, quests, pets, flying mounts, crafting, and dungeons.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

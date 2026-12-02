@@ -1,0 +1,11 @@
+{
+  "recipes": [
+    { "id": "rec_hp_med", "skill": "ALCHEMY", "req_level": 1, "output_item": "potion_hp_medium", "output_qty": 2, "gold_cost": 40, "xp_gain": 25, "ingredients": [ { "item_id": "mat_sun_herb", "qty": 2 } ] },
+    { "id": "rec_pet_food", "skill": "ALCHEMY", "req_level": 1, "output_item": "mat_pet_food", "output_qty": 2, "gold_cost": 50, "xp_gain": 30, "ingredients": [ { "item_id": "mat_silver_fish", "qty": 1 }, { "item_id": "mat_sun_herb", "qty": 1 } ] },
+    { "id": "rec_sword_t2", "skill": "BLACKSMITHING", "req_level": 1, "output_item": "wpn_crystal_blade_t2", "output_qty": 1, "gold_cost": 220, "xp_gain": 60, "ingredients": [ { "item_id": "mat_iron_ore", "qty": 3 }, { "item_id": "mat_crystal_shard", "qty": 2 } ] },
+    { "id": "rec_staff_t2", "skill": "BLACKSMITHING", "req_level": 1, "output_item": "wpn_crystal_staff_t2", "output_qty": 1, "gold_cost": 220, "xp_gain": 60, "ingredients": [ { "item_id": "mat_iron_ore", "qty": 2 }, { "item_id": "mat_crystal_shard", "qty": 3 } ] },
+    { "id": "rec_chest_aurelis", "skill": "TAILORING", "req_level": 1, "output_item": "arm_chest_aurelis", "output_qty": 1, "gold_cost": 180, "xp_gain": 50, "ingredients": [ { "item_id": "mat_wolf_pelt", "qty": 3 }, { "item_id": "mat_iron_ore", "qty": 2 } ] },
+    { "id": "rec_cloak_crystal", "skill": "TAILORING", "req_level": 2, "output_item": "arm_cloak_crystal", "output_qty": 1, "gold_cost": 380, "xp_gain": 90, "ingredients": [ { "item_id": "mat_wolf_pelt", "qty": 4 }, { "item_id": "mat_crystal_shard", "qty": 4 } ] },
+    { "id": "rec_enhance_stone", "skill": "BLACKSMITHING", "req_level": 1, "output_item": "mat_enhance_stone", "output_qty": 2, "gold_cost": 80, "xp_gain": 35, "ingredients": [ { "item_id": "mat_iron_ore", "qty": 2 }, { "item_id": "mat_crystal_shard", "qty": 1 } ] }
+  ]
+}
